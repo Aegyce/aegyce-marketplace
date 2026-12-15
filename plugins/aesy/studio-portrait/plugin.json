@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "aesy-studio-portrait",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "提供高质感影棚肖像 Skill，基于用户原始照片制作或修正商务形象照，保持本人五官特征与表情，统一高级西服、影棚布光、自然肤质与深蓝灰背景。",
   "author": {
     "name": "Aegyce",

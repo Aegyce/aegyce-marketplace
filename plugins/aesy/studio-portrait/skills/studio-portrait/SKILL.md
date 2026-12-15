@@ -43,8 +43,8 @@ description: 基于用户原始照片制作或修正高质感影棚商务肖像�
 先读取参考图的真实尺寸，别凭外观认定比例。若 Pillow 可用，执行只读检查：
 
 ```bash
-python scripts/inspect_image.py /absolute/path/reference.png
-python scripts/inspect_image.py /absolute/path/result.png --target-ratio 20:23
+python3.12 scripts/inspect_image.py /absolute/path/reference.png
+python3.12 scripts/inspect_image.py /absolute/path/result.png --target-ratio 20:23
 ```
 
 该脚本只读取图片元数据，不修改或重采样图片。工具不具备 Pillow 时，使用可用的只读图像信息工具。

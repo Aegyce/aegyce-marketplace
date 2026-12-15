@@ -59,6 +59,22 @@ class PublicationTests(unittest.TestCase):
     def snapshot(self):
         return {p.relative_to(self.root).as_posix(): p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
 
+    def test_sync_script_pins_python_minor(self):
+        self.assertEqual(MODULE.read_bytes().splitlines()[0], b"#!/usr/bin/env python3.12")
+
+    def test_new_plugin_requires_python_minor_before_publication(self):
+        script = self.package / "skills/language/run"
+        original = self.snapshot()
+        for command in ("/usr/bin/env python3", "/usr/bin/python", "/usr/bin/env -S python3 -I"):
+            with self.subTest(command=command):
+                script.write_text(f"#!{command}\n")
+                with self.assertRaisesRegex(ValueError, "Python minor"):
+                    self.publish()
+                self.assertEqual(original, self.snapshot())
+        script.write_text("#!/usr/bin/env python3.12\n")
+        self.publish()
+        sync.check(self.root)
+
     def test_same_commit_only_checks_remote_sha(self):
         previous = {"commit": self.commit, "tree": "b" * 40}
         response = SimpleNamespace(stdout=(self.commit + "\trefs/heads/main\n").encode())

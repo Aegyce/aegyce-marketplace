@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env python3.12
 """Read image dimensions and report aspect-ratio facts without editing pixels."""
 
 import argparse

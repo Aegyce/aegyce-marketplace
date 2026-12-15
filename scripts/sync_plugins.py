@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env python3.12
 """Publish self-contained Agent plugins from registered public Git repositories."""
 
 import argparse
@@ -74,11 +74,22 @@ def digest(folder):
     return result.hexdigest()
 
 
+def validate_script_interpreters(folder):
+    for path in folder.rglob("*"):
+        if not path.is_file() or path.is_symlink():
+            continue
+        with path.open("rb") as source:
+            line = source.readline(256)
+        if re.match(rb"^#!\s*(?:\S*/)?(?:env\s+(?:-S\s+)?)?(?:\S*/)?python3?(?:\s|$)", line):
+            raise ValueError(f"Specify a Python minor version in the shebang: {path.relative_to(folder)}")
+
+
 def validate_package(folder, expected_name):
     manifest = read_json(folder / "plugin.json")
     if manifest.get("$schema") != SCHEMA or manifest.get("name") != expected_name:
         raise ValueError(f"Plugin identity mismatch: {expected_name}")
     version(manifest.get("version"))
+    validate_script_interpreters(folder)
     if manifest.get("license") != "CC-BY-NC-4.0":
         raise ValueError("Aegyce original packages must declare CC-BY-NC-4.0")
     for filename in ("LICENSE", "COMMERCIAL-LICENSE.md"):
