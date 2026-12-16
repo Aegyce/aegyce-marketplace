@@ -65,7 +65,17 @@ class PublicationTests(unittest.TestCase):
     def test_new_plugin_requires_python_minor_before_publication(self):
         script = self.package / "skills/language/run"
         original = self.snapshot()
-        for command in ("/usr/bin/env python3", "/usr/bin/python", "/usr/bin/env -S python3 -I"):
+        for command in (
+            "/usr/bin/env python3",
+            "/usr/bin/python",
+            "/usr/bin/python3 -I",
+            "/usr/bin/env -S python3 -I",
+            "/usr/bin/env -S -i python3 -I",
+            "/usr/bin/env -S PYTHONDONTWRITEBYTECODE=1 python3",
+            '/usr/bin/env -S -u HOME LABEL="two words" "/opt/bin/python" -I',
+            "/usr/bin/env -S --chdir /tmp -- 'python3' -I",
+            "/usr/bin/env --split-string=--ignore-environment /usr/bin/python",
+        ):
             with self.subTest(command=command):
                 script.write_text(f"#!{command}\n")
                 with self.assertRaisesRegex(ValueError, "Python minor"):
@@ -74,6 +84,20 @@ class PublicationTests(unittest.TestCase):
         script.write_text("#!/usr/bin/env python3.12\n")
         self.publish()
         sync.check(self.root)
+
+    def test_only_the_interpreter_requires_a_python_minor(self):
+        script = self.package / "skills/language/run"
+        for command in (
+            "/usr/bin/python3.12 -I",
+            "/usr/bin/env -S -i MODE=test python3.12 -I",
+            "/usr/bin/env -S -u python3 /bin/sh python",
+            "/usr/bin/env -S --argv0 python /bin/sh",
+            '/usr/bin/env -S LABEL="use python3" node /bin/python',
+            "/bin/sh python3",
+        ):
+            with self.subTest(command=command):
+                script.write_text(f"#!{command}\n")
+                sync.validate_script_interpreters(self.package)
 
     def test_same_commit_only_checks_remote_sha(self):
         previous = {"commit": self.commit, "tree": "b" * 40}

@@ -7,6 +7,7 @@ import io
 import json
 from pathlib import Path, PurePosixPath
 import re
+import shlex
 import shutil
 import subprocess
 import tarfile
@@ -74,13 +75,41 @@ def digest(folder):
     return result.hexdigest()
 
 
+def shebang_interpreter(line):
+    fields = line[2:].decode("utf-8", "surrogateescape").split(None, 1)
+    if not fields:
+        return None
+    interpreter = PurePosixPath(fields[0]).name
+    if interpreter != "env" or len(fields) == 1:
+        return interpreter
+
+    # Only env splits the rest of the shebang into options, assignments and a command.
+    arguments = re.sub(r"^(?:-[iv]*S|--split-string=)", "", fields[1])
+    try:
+        tokens = iter(shlex.split(arguments))
+    except ValueError:
+        tokens = iter(arguments.split())
+    options = True
+    for token in tokens:
+        if options and token.startswith("-"):
+            if token in ("-", "--"):
+                options = False
+            elif token in ("--unset", "--chdir", "--argv0") or re.fullmatch(r"-[iv]*[uCa]", token):
+                next(tokens, None)
+            continue
+        options = False
+        if "=" not in token:
+            return PurePosixPath(token).name
+    return None
+
+
 def validate_script_interpreters(folder):
     for path in folder.rglob("*"):
         if not path.is_file() or path.is_symlink():
             continue
         with path.open("rb") as source:
             line = source.readline(256)
-        if re.match(rb"^#!\s*(?:\S*/)?(?:env\s+(?:-S\s+)?)?(?:\S*/)?python3?(?:\s|$)", line):
+        if line.startswith(b"#!") and shebang_interpreter(line) in ("python", "python3"):
             raise ValueError(f"Specify a Python minor version in the shebang: {path.relative_to(folder)}")
 
 
