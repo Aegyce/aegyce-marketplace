@@ -1,0 +1,222 @@
+#!/usr/bin/env python3.12
+"""Validate the Aegyce Marketplace .agt catalog, trust roots, and repository hygiene."""
+
+import json
+from pathlib import Path, PurePosixPath
+import re
+import shlex
+import sys
+
+SCHEMA_VERSION = "aegyce-marketplace/1"
+AGENT_ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+TWO_PART_VERSION_RE = re.compile(r"^\d+\.\d+$")
+PYTHON_MINOR_RE = re.compile(r"^3\.\d+$")
+HEX_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+GITHUB_REPO_RE = re.compile(r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+RELEASE_TAG_RE = re.compile(r"^v\d+\.\d+$")
+
+VALID_KINDS = {"general", "collaboration", "domain"}
+VALID_DISTRIBUTIONS = {"github-release", "os-builtin"}
+
+SECRET_RE = re.compile(
+    r"PRIVATE KEY|BEGIN RSA|BEGIN EC|BEGIN OPENSSH|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9]{16,}|AKIA[0-9A-Z]{16}",
+    re.IGNORECASE,
+)
+SKIP_DIRS = {".git", "__pycache__"}
+BINARY_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".ico", ".agt", ".pyc"}
+
+
+def read_json(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def relative_path(value: str) -> PurePosixPath:
+    path = PurePosixPath(value)
+    if not value or path.is_absolute() or ".." in path.parts or "\\" in value or path == PurePosixPath("."):
+        raise ValueError(f"Unsafe relative path: {value!r}")
+    return path
+
+
+def shebang_interpreter(line: bytes) -> str | None:
+    fields = line[2:].decode("utf-8", "surrogateescape").split(None, 1)
+    if not fields:
+        return None
+    interpreter = PurePosixPath(fields[0]).name
+    if interpreter != "env" or len(fields) == 1:
+        return interpreter
+    arguments = re.sub(r"^(?:-[iv]*S|--split-string=)", "", fields[1])
+    try:
+        tokens = iter(shlex.split(arguments))
+    except ValueError:
+        tokens = iter(arguments.split())
+    options = True
+    for token in tokens:
+        if options and token.startswith("-"):
+            if token in ("-", "--"):
+                options = False
+            elif token in ("--unset", "--chdir", "--argv0") or re.fullmatch(r"-[iv]*[uCa]", token):
+                next(tokens, None)
+            continue
+        options = False
+        if "=" not in token:
+            return PurePosixPath(token).name
+    return None
+
+
+def validate_trust(root: Path, trust_cfg: dict) -> set[str]:
+    if not isinstance(trust_cfg, dict):
+        raise ValueError("catalog.json must define a trust object")
+    for key in ("publishers", "revocations", "policy"):
+        rel = trust_cfg.get(key)
+        if not isinstance(rel, str):
+            raise ValueError(f"Missing trust.{key} path")
+        target = root / relative_path(rel)
+        if not target.is_file() or target.is_symlink():
+            raise ValueError(f"Missing trust file: {rel}")
+
+    publishers_text = (root / relative_path(trust_cfg["publishers"])).read_text(encoding="utf-8")
+    if "-----BEGIN CERTIFICATE-----" not in publishers_text or "-----END CERTIFICATE-----" not in publishers_text:
+        raise ValueError("trust/publishers.pem must contain a PEM X.509 certificate")
+    if SECRET_RE.search(publishers_text):
+        raise ValueError("Private key material found in trust/publishers.pem")
+
+    revocations_text = (root / relative_path(trust_cfg["revocations"])).read_text(encoding="utf-8")
+    if "-----BEGIN X509 CRL-----" not in revocations_text or "-----END X509 CRL-----" not in revocations_text:
+        raise ValueError("trust/revocations.pem must contain a PEM X.509 CRL")
+    if SECRET_RE.search(revocations_text):
+        raise ValueError("Private key material found in trust/revocations.pem")
+
+    policy = read_json(root / relative_path(trust_cfg["policy"]))
+    certified = policy.get("certified")
+    if not isinstance(certified, list) or not certified or not all(isinstance(n, str) and AGENT_ID_RE.fullmatch(n) for n in certified):
+        raise ValueError("trust/policy.json must contain a non-empty certified publisher namespace list")
+    if not isinstance(policy.get("revoked_keys"), list):
+        raise ValueError("trust/policy.json must contain a revoked_keys list")
+    return set(certified)
+
+
+def validate_licenses(root: Path) -> None:
+    license_path = root / "LICENSE"
+    commercial_path = root / "COMMERCIAL-LICENSE.md"
+    if not license_path.is_file() or not commercial_path.is_file():
+        raise ValueError("Repository must include LICENSE and COMMERCIAL-LICENSE.md")
+    license_text = license_path.read_text(encoding="utf-8")
+    if "Attribution-NonCommercial 4.0 International" not in license_text:
+        raise ValueError("LICENSE must be the unmodified CC BY-NC 4.0 license text")
+
+
+def validate_hygiene(root: Path) -> None:
+    for path in sorted(root.rglob("*")):
+        if any(part in SKIP_DIRS for part in path.parts):
+            continue
+        if path.is_symlink():
+            raise ValueError(f"Repository must not contain symlinks: {path.relative_to(root)}")
+        if not path.is_file():
+            continue
+        rel = path.relative_to(root).as_posix()
+        raw = path.read_bytes()
+        first_line = raw.split(b"\n", 1)[0]
+        if first_line.startswith(b"#!") and shebang_interpreter(first_line) in ("python", "python3"):
+            raise ValueError(f"Specify an explicit Python minor version in shebang: {rel}")
+        if path.suffix.lower() in BINARY_SUFFIXES:
+            continue
+        # Skip self-definition regexes inside validator & its unit tests
+        if rel in ("scripts/validate_catalog.py", "tests/test_catalog.py"):
+            continue
+        text = raw.decode("utf-8", "ignore")
+        if SECRET_RE.search(text):
+            raise ValueError(f"Sensitive key or credential pattern found in {rel}")
+
+
+def validate_catalog(root: Path) -> dict:
+    catalog_path = root / "catalog.json"
+    if not catalog_path.is_file():
+        raise ValueError("Missing catalog.json")
+    catalog = read_json(catalog_path)
+    if catalog.get("schema_version") != SCHEMA_VERSION:
+        raise ValueError(f"Unsupported schema_version: {catalog.get('schema_version')!r}")
+
+    marketplace = catalog.get("marketplace")
+    if not isinstance(marketplace, dict):
+        raise ValueError("Missing marketplace metadata")
+    for field in ("name", "display_name", "website", "repository"):
+        val = marketplace.get(field)
+        if not isinstance(val, str) or not val.strip():
+            raise ValueError(f"Missing marketplace.{field}")
+
+    certified_namespaces = validate_trust(root, catalog.get("trust"))
+    validate_licenses(root)
+
+    agents = catalog.get("agents")
+    if not isinstance(agents, list) or not agents:
+        raise ValueError("catalog.json must list at least one official agent")
+
+    seen_ids: set[str] = set()
+    for entry in agents:
+        if not isinstance(entry, dict):
+            raise ValueError("Each agent entry must be a JSON object")
+        agent_id = entry.get("agent_id")
+        if not isinstance(agent_id, str) or not AGENT_ID_RE.fullmatch(agent_id):
+            raise ValueError(f"Invalid agent_id: {agent_id!r}")
+        if agent_id in seen_ids:
+            raise ValueError(f"Duplicate agent_id: {agent_id!r}")
+        seen_ids.add(agent_id)
+
+        if not isinstance(entry.get("display_name"), str) or not entry["display_name"].strip():
+            raise ValueError(f"{agent_id}: missing display_name")
+        if entry.get("kind") not in VALID_KINDS:
+            raise ValueError(f"{agent_id}: invalid kind {entry.get('kind')!r}")
+        version = entry.get("version")
+        if not isinstance(version, str) or not TWO_PART_VERSION_RE.fullmatch(version):
+            raise ValueError(f"{agent_id}: version must use two-part X.Y format, got {version!r}")
+        if entry.get("format_version") != "agt/1":
+            raise ValueError(f"{agent_id}: format_version must be 'agt/1'")
+        namespace = entry.get("publisher_namespace")
+        if namespace not in certified_namespaces:
+            raise ValueError(f"{agent_id}: publisher_namespace {namespace!r} is not in trust/policy.json certified list")
+        py_ver = entry.get("python_version")
+        if not isinstance(py_ver, str) or not PYTHON_MINOR_RE.fullmatch(py_ver):
+            raise ValueError(f"{agent_id}: python_version must specify an explicit 3.x minor, got {py_ver!r}")
+        if entry.get("license") != "CC-BY-NC-4.0":
+            raise ValueError(f"{agent_id}: license must be 'CC-BY-NC-4.0'")
+
+        summary = entry.get("summary")
+        if not isinstance(summary, dict):
+            raise ValueError(f"{agent_id}: summary must be a bilingual object")
+        for lang in ("en", "zh-CN"):
+            if not isinstance(summary.get(lang), str) or not summary[lang].strip():
+                raise ValueError(f"{agent_id}: missing summary.{lang}")
+
+        distribution = entry.get("distribution")
+        if distribution not in VALID_DISTRIBUTIONS:
+            raise ValueError(f"{agent_id}: invalid distribution {distribution!r}")
+        if distribution == "github-release":
+            repo = entry.get("repository")
+            if not isinstance(repo, str) or not GITHUB_REPO_RE.fullmatch(repo):
+                raise ValueError(f"{agent_id}: invalid GitHub repository URL {repo!r}")
+            tag = entry.get("release_tag")
+            if not isinstance(tag, str) or not RELEASE_TAG_RE.fullmatch(tag) or tag != f"v{version}":
+                raise ValueError(f"{agent_id}: release_tag must match v{version}, got {tag!r}")
+            asset = entry.get("asset_name")
+            if not isinstance(asset, str) or not asset.endswith(".agt") or "/" in asset or "\\" in asset:
+                raise ValueError(f"{agent_id}: invalid .agt asset_name {asset!r}")
+            sha256 = entry.get("sha256")
+            if not isinstance(sha256, str) or not HEX_SHA256_RE.fullmatch(sha256):
+                raise ValueError(f"{agent_id}: sha256 must be a 64-character lowercase hex digest")
+            source_id = entry.get("agent_source_id")
+            if source_id is not None and (not isinstance(source_id, str) or not HEX_SHA256_RE.fullmatch(source_id)):
+                raise ValueError(f"{agent_id}: agent_source_id must be a 64-character lowercase hex digest")
+
+    validate_hygiene(root)
+    return catalog
+
+
+def main() -> int:
+    root = Path(__file__).resolve().parents[1]
+    catalog = validate_catalog(root)
+    print(f"Validated {len(catalog['agents'])} official .agt agents and trust roots in {root.name}.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,111 @@
+{
+  "schema_version": "aegyce-marketplace/1",
+  "marketplace": {
+    "name": "aegyce-marketplace",
+    "display_name": "Aegyce Marketplace",
+    "website": "https://aegyce.com",
+    "repository": "https://github.com/Aegyce/aegyce-marketplace"
+  },
+  "trust": {
+    "publishers": "trust/publishers.pem",
+    "revocations": "trust/revocations.pem",
+    "policy": "trust/policy.json"
+  },
+  "agents": [
+    {
+      "agent_id": "aesy",
+      "display_name": "Aesy",
+      "kind": "general",
+      "version": "1.0",
+      "format_version": "agt/1",
+      "publisher_namespace": "aegyce",
+      "agent_source_id": "8c9dfd9a4a402405d8874e76f2629a12fed12d691d76507e6ccb774fb643868a",
+      "python_version": "3.12",
+      "distribution": "github-release",
+      "repository": "https://github.com/Aegyce/agent-aesy",
+      "release_tag": "v1.0",
+      "asset_name": "aesy-1.0.agt",
+      "sha256": "a3208f2e6ec3b615350cbbfb8079991bbad85be703f52577206c405a6652be40",
+      "license": "CC-BY-NC-4.0",
+      "summary": {
+        "en": "Built-in general-purpose Aegyce agent for structured analysis, Gongwen drafting, read-only system inspection, web research, workspace coding, and Python execution.",
+        "zh-CN": "Aegyce 内置通用 Agent，承担结构化分析、公文起草、只读系统核查、网页检索、工作区编程与 Python 执行等任务。"
+      }
+    },
+    {
+      "agent_id": "aeco",
+      "display_name": "Aeco",
+      "kind": "collaboration",
+      "version": "1.0",
+      "format_version": "agt/1",
+      "publisher_namespace": "aegyce",
+      "python_version": "3.12",
+      "distribution": "os-builtin",
+      "license": "CC-BY-NC-4.0",
+      "summary": {
+        "en": "Built-in collaboration agent for multi-agent orchestration, task decomposition, cross-instance peer coordination, and result synthesis.",
+        "zh-CN": "Aegyce 内置协作 Agent，负责多 Agent 编排、任务拆解、跨主机对等协同与结果汇总。"
+      }
+    },
+    {
+      "agent_id": "app-compat",
+      "display_name": "AppCompat",
+      "kind": "domain",
+      "version": "1.0",
+      "format_version": "agt/1",
+      "publisher_namespace": "aesy",
+      "python_version": "3.12",
+      "distribution": "os-builtin",
+      "license": "CC-BY-NC-4.0",
+      "summary": {
+        "en": "Diagnose missing libraries, interpreters, and runtime dependencies, and adapt applications to run cleanly on the current Aegyce OS system.",
+        "zh-CN": "诊断应用程序在当前 Aegyce OS 运行所需的动态库、解释器与依赖条件，并生成可验证的运行环境适配方案。"
+      }
+    },
+    {
+      "agent_id": "codecraft",
+      "display_name": "CodeCraft",
+      "kind": "domain",
+      "version": "1.0",
+      "format_version": "agt/1",
+      "publisher_namespace": "aegyce",
+      "python_version": "3.12",
+      "distribution": "os-builtin",
+      "license": "CC-BY-NC-4.0",
+      "summary": {
+        "en": "Develop, test, and review software inside the assigned workspace, from repository mapping to targeted edits and verification.",
+        "zh-CN": "在受控工作区内承担代码仓库测绘、功能实现、测试调试与代码审查重构任务。"
+      }
+    },
+    {
+      "agent_id": "doccraft",
+      "display_name": "DocCraft",
+      "kind": "domain",
+      "version": "1.0",
+      "format_version": "agt/1",
+      "publisher_namespace": "aegyce",
+      "python_version": "3.12",
+      "distribution": "os-builtin",
+      "license": "CC-BY-NC-4.0",
+      "summary": {
+        "en": "Draft, structure, and audit technical documents, GB/T 9704—2012 official documents, and delivery reports in the workspace.",
+        "zh-CN": "在工作区内起草、审校与整理技术文档、GB/T 9704—2012 公文及交付报告。"
+      }
+    },
+    {
+      "agent_id": "sysops",
+      "display_name": "SysOps",
+      "kind": "domain",
+      "version": "1.0",
+      "format_version": "agt/1",
+      "publisher_namespace": "aegyce",
+      "python_version": "3.12",
+      "distribution": "os-builtin",
+      "license": "CC-BY-NC-4.0",
+      "summary": {
+        "en": "Analyze system health telemetry, forecast capacity trends, diagnose faults, and apply bounded, checkpointed remediation.",
+        "zh-CN": "分析系统健康指标、预测容量趋势、定位运行故障，并执行有边界且带检查点的受控修复。"
+      }
+    }
+  ]
+}

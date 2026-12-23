@@ -1,26 +1,39 @@
 # Aegyce Marketplace
 
-[![English (current)](https://img.shields.io/badge/English-8C2F39?style=flat-square)](README.md)
+[![English (current)](https://img.shields.io/badge/English-8C2F39?style=flat-square)](README.md) [![简体中文 (available)](https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-555555?style=flat-square)](README.zh-CN.md)
 
-Aegyce Marketplace distributes reusable components from Aegyce agents, with plugins grouped by agent. Components may include skills, MCP integrations, tools, and other capabilities supported by AI tools.
+**Aegyce Marketplace** is the official **`.agt`** agent catalog, release checksum index, and publisher trust-root registry for [Aegyce OS](https://github.com/Aegyce/Aegyce) ([aegyce.com](https://aegyce.com)). It also provides a practical, tool-agnostic guide for using `.agt` packages in other AI tools.
 
-## Available plugins
+## Official `.agt` Agent Catalog (`1.0`)
 
-### Aesy
+The machine-readable catalog is maintained in [`catalog.json`](catalog.json) (`schema_version = "aegyce-marketplace/1"`), backed by the public publisher trust roots under [`trust/`](trust/) (`publishers.pem`, `revocations.pem`, `policy.json`).
 
-[Aesy](https://github.com/Aegyce/agent-aesy) is Aegyce's general-purpose agent. When Requirement cannot find a specialized agent suited to the current task, it delegates the plan to Aesy for execution. Its reusable skills, MCP integrations, and tools are distributed in this marketplace as standalone capability packages; see its repository for detailed capabilities and components.
+| Agent ID | Display Name | Kind | Version | Python | Distribution | Summary |
+| --- | --- | --- | --- | --- | --- | --- |
+| `aesy` | Aesy | `general` | `1.0` | `3.12` | [GitHub Release `v1.0`](https://github.com/Aegyce/agent-aesy/releases/tag/v1.0) (`aesy-1.0.agt`) | Built-in general-purpose Aegyce agent for structured analysis, Gongwen drafting, read-only system inspection, web research, workspace coding, and Python execution. |
+| `aeco` | Aeco | `collaboration` | `1.0` | `3.12` | Bundled in Aegyce OS `1.0` | Built-in collaboration agent for multi-agent orchestration, task decomposition, cross-instance peer coordination, and result synthesis. |
+| `app-compat` | AppCompat | `domain` | `1.0` | `3.12` | Bundled in Aegyce OS `1.0` | Diagnose missing libraries, interpreters, and runtime dependencies, and adapt applications to run cleanly on the current Aegyce OS system. |
+| `codecraft` | CodeCraft | `domain` | `1.0` | `3.12` | Bundled in Aegyce OS `1.0` | Develop, test, and review software inside the assigned workspace, from repository mapping to targeted edits and verification. |
+| `doccraft` | DocCraft | `domain` | `1.0` | `3.12` | Bundled in Aegyce OS `1.0` | Draft, structure, and audit technical documents, GB/T 9704—2012 official documents, and delivery reports in the workspace. |
+| `sysops` | SysOps | `domain` | `1.0` | `3.12` | Bundled in Aegyce OS `1.0` | Analyze system health telemetry, forecast capacity trends, diagnose faults, and apply bounded, checkpointed remediation. |
 
-## Usage
+## Install & Verify in Aegyce OS
 
-1. Open the plugin marketplace settings in your AI tool, choose Add marketplace, and enter `https://github.com/Aegyce/aegyce-marketplace.git` as the source.
+1. Download the signed `.agt` archive and `.sha256` checksum from the agent repository's GitHub Releases (for example, [`Aegyce/agent-aesy` Releases](https://github.com/Aegyce/agent-aesy/releases)).
+2. Verify archive integrity and publisher signature against the public trust directory in [`trust/`](trust/):
 
-2. If a Git reference is required, use `main` and leave the sparse path empty.
+```bash
+sha256sum -c aesy-1.0.agt.sha256
+agt inspect aesy-1.0.agt
+agt verify --trust-dir trust/ aesy-1.0.agt
+```
 
-3. Open Aegyce Marketplace and install the capability package you need, such as `Aesy:computer-technical-language`.
+3. Import or manage the agent inside Aegyce OS via `/agents`. Certified packages match the official publisher trust roots automatically; uncertified packages require local administrator PAM confirmation.
 
-4. When the catalog changes, refresh the marketplace in your AI tool, then check installed plugins for updates.
+## Documentation & Cross-AI Usage
 
-These steps apply to AI tools that support this marketplace format; refer to your tool’s interface for the exact labels. Installing a plugin installs all of its components. You can choose and install each capability package separately.
+- [`.agt` Package Format & Verification](docs/agt-format.md): Deterministic ZIP archive layout, `META-INF/descriptor.pb`, manifest/signature verification, and Aegyce OS import flow.
+- [Using `.agt` Packages with Other AI Tools](docs/using-agt-with-other-ai-tools.md): Practical guide for unpacking `.agt` bundles and reusing their rules, skills, knowledge, memory schema, MCP configs, and Python `3.12` tools outside Aegyce OS.
 
 ## License
 
