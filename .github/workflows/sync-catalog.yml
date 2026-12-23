@@ -1,0 +1,90 @@
+name: Sync catalog to aegyce.com
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "catalog.json"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-marketplace-catalog
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Validate catalog, trust roots, and repository hygiene
+        run: python3 scripts/validate_catalog.py
+
+      - name: Check sync credentials
+        id: check_secrets
+        env:
+          SYNC_HOST: ${{ secrets.MARKETPLACE_SYNC_HOST }}
+          SYNC_KEY: ${{ secrets.MARKETPLACE_SYNC_KEY }}
+          SYNC_KNOWN_HOSTS: ${{ secrets.MARKETPLACE_SYNC_KNOWN_HOSTS }}
+        run: |
+          missing=()
+          [[ -n "${SYNC_HOST}" ]] || missing+=("MARKETPLACE_SYNC_HOST")
+          [[ -n "${SYNC_KEY}" ]] || missing+=("MARKETPLACE_SYNC_KEY")
+          [[ -n "${SYNC_KNOWN_HOSTS}" ]] || missing+=("MARKETPLACE_SYNC_KNOWN_HOSTS")
+          if (( ${#missing[@]} > 0 )); then
+            echo "::notice::Marketplace live sync skipped: missing repository secrets (${missing[*]})."
+            echo "ready=false" >> "${GITHUB_OUTPUT}"
+          else
+            echo "ready=true" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Push catalog.json to aegyce.com over restricted SSH
+        if: steps.check_secrets.outputs.ready == 'true'
+        env:
+          SYNC_HOST: ${{ secrets.MARKETPLACE_SYNC_HOST }}
+          SYNC_KEY: ${{ secrets.MARKETPLACE_SYNC_KEY }}
+          SYNC_KNOWN_HOSTS: ${{ secrets.MARKETPLACE_SYNC_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          SYNC_DIR="${RUNNER_TEMP}/mp-sync"
+          mkdir -p "${SYNC_DIR}"
+          chmod 700 "${SYNC_DIR}"
+          KEY_FILE="${SYNC_DIR}/deploy_key"
+          KNOWN_HOSTS_FILE="${SYNC_DIR}/known_hosts"
+          printf '%s\n' "${SYNC_KEY}" > "${KEY_FILE}"
+          chmod 600 "${KEY_FILE}"
+          printf '%s\n' "${SYNC_KNOWN_HOSTS}" > "${KNOWN_HOSTS_FILE}"
+          chmod 644 "${KNOWN_HOSTS_FILE}"
+          ssh -i "${KEY_FILE}" \
+            -o UserKnownHostsFile="${KNOWN_HOSTS_FILE}" \
+            -o StrictHostKeyChecking=yes \
+            -o BatchMode=yes \
+            -o ConnectTimeout=15 \
+            "aegyce-deploy@${SYNC_HOST}" < catalog.json
+
+      - name: Clean up temporary SSH files
+        if: always()
+        run: rm -rf "${RUNNER_TEMP}/mp-sync"
+
+      - name: Verify live https://aegyce.com/marketplace/catalog.json
+        if: steps.check_secrets.outputs.ready == 'true'
+        run: |
+          set -euo pipefail
+          curl -fsS --compressed --retry 3 --retry-delay 2 \
+            https://aegyce.com/marketplace/catalog.json -o "${RUNNER_TEMP}/live-catalog.json"
+          python3 - "${RUNNER_TEMP}/live-catalog.json" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          local_data = json.loads(Path("catalog.json").read_text(encoding="utf-8"))
+          live_data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          if json.dumps(local_data, sort_keys=True) != json.dumps(live_data, sort_keys=True):
+              raise SystemExit("Live /marketplace/catalog.json does not match pushed catalog.json")
+          print(f"Verified live /marketplace/catalog.json ({len(live_data['agents'])} agents matched).")
+          PY
