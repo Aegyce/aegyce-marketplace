@@ -10,7 +10,7 @@ Aegyce OS and the standalone [`agt`](https://github.com/Aegyce/agt) CLI (`1.0`) 
 
 | Tier | Package Source & Signing | Behavior in Aegyce OS |
 | --- | --- | --- |
-| **L1 · Official Certified (`Certified`)** | Developer submits an unsigned, reproducible `.agt` archive and `SHA-256` via Pull Request to `Aegyce/aegyce-marketplace`. After automated security checks and maintainer review, the **Aegyce official CA co-signs the exact reviewed `.agt` archive in an isolated signing environment** and locks its final `SHA-256` in `catalog.json`. Verified long-term partners may alternatively submit a `publisher.csr` bound to `SAN URI: urn:aegyce:publisher:<namespace>` so the official CA signs a namespace-scoped certificate while the partner's signing key never leaves their host. | Verified offline against built-in official root certificates (`trust/publishers.pem`), CRLs (`trust/revocations.pem`), and policy (`trust/policy.json`); marked **Certified** and admitted automatically. |
+| **L1 · Official Certified (`Certified`)** | Developer submits an unsigned, reproducible `.agt` archive and `SHA-256` via Pull Request to `Aegyce/aegyce-marketplace`. Automated security checks run as pre-screening only; **explicit human maintainer approval is always the mandatory final step** (passing CI never auto-triggers signing or publishing). Only after human approval does the **Aegyce official CA co-sign the exact reviewed `.agt` archive in an isolated signing environment** and lock its final `SHA-256` in `catalog.json`. Verified long-term partners may alternatively submit a `publisher.csr` bound to `SAN URI: urn:aegyce:publisher:<namespace>` for human-approved namespace certificate issuance while their signing key never leaves their host. | Verified offline against built-in official root certificates (`trust/publishers.pem`), CRLs (`trust/revocations.pem`), and policy (`trust/policy.json`); marked **Certified** and admitted automatically. |
 | **L2 · Community / Self-Signed (`Uncertified`)** | Unsigned or developer self-signed `.agt` archives for local testing or direct community sharing. **Self-signed certificates never grant Official Certified status.** | Explicitly labeled **Uncertified**; requires explicit local administrator confirmation (PAM re-authentication) in Aegyce OS before import. |
 | **L3 · Enterprise Private CA (Optional)** | Internal agents signed with an organization's own internal CA. | Trusted only on hosts where the organization explicitly imports its internal root CA; does not affect public Marketplace certification. |
 
@@ -53,21 +53,21 @@ You can pre-check catalog schema and repository hygiene locally before pushing:
 python3.12 scripts/validate_catalog.py
 ```
 
-### 4. Automated Security Checks & Maintainer Review
+### 4. Automated Pre-Screening & Mandatory Final Human Approval
 
-Every certification Pull Request is checked automatically and reviewed by maintainers before signing:
+> **Non-Negotiable Final Gate**: Automated CI checks (`agt verify` security guards and `scripts/validate_catalog.py`) are **pre-screening only**. Passing CI **never** automatically triggers official CA co-signing or catalog publication. Every certification Pull Request requires **explicit human maintainer approval** as the final step before signing and merging.
 
-- **Archive & security guards (`agt verify`)**: Verifies reproducible ZIP structure, `META-INF/descriptor.pb` byte equivalence, two-part version (`X.Y`), no prebuilt native binaries (ELF/PE/Mach-O/bytecode), no embedded keys or credentials, no `.venv` or hidden directories, explicit `python3.<minor>` shebangs, and HTTPS-only external URLs.
-- **Catalog & trust hygiene (`scripts/validate_catalog.py`)**: Verifies `catalog.json` schema, unique `agent_id`, matching `vX.Y` tag, 64-character lowercase hex `sha256`, trust root integrity, zero symlinks, and zero credential leaks.
-- **Maintainer review**: Confirms declared `[permissions]`, scripts, hooks, MCP config, and license compliance against the exact `.agt` archive referenced by your `SHA-256`.
+1. **Automated Pre-Screening (`agt verify`)**: Verifies reproducible ZIP structure, `META-INF/descriptor.pb` byte equivalence, two-part version (`X.Y`), no prebuilt native binaries (ELF/PE/Mach-O/bytecode), no embedded keys or credentials, no `.venv` or hidden directories, explicit `python3.<minor>` shebangs, and HTTPS-only external URLs.
+2. **Automated Catalog & Hygiene Pre-Screening (`scripts/validate_catalog.py`)**: Verifies `catalog.json` schema, unique `agent_id`, matching `vX.Y` tag, 64-character lowercase hex `sha256`, trust root integrity, zero symlinks, and zero credential leaks.
+3. **Final Human Maintainer Approval**: Maintainers manually inspect declared `[permissions]`, scripts, hooks, MCP config, and license compliance against the exact `.agt` archive referenced by your `SHA-256`, and explicitly approve or reject the certification request.
 
 ### 5. Official CA Co-Signing, Catalog Lock & Live Sync
 
-Once approved:
+Only after explicit human maintainer approval:
 
-1. The **Aegyce official CA co-signs the exact reviewed `.agt` archive** in an isolated signing environment (attaching `META-INF/signature.cms`, `META-INF/signer.der`, and any required intermediate chain).
+1. The **Aegyce official CA co-signs the exact human-approved `.agt` archive** in an isolated signing environment (attaching `META-INF/signature.cms`, `META-INF/signer.der`, and any required intermediate chain).
 2. The final signed `.agt` `SHA-256` digest and `agent_source_id` are locked in `catalog.json` and the PR is merged into `main`.
-3. On merge to `main`, `.github/workflows/sync-catalog.yml` automatically syncs `catalog.json` to `https://aegyce.com/marketplace/catalog.json`.
+3. On merge to `main` (which occurs only after human approval), `.github/workflows/sync-catalog.yml` automatically syncs `catalog.json` to `https://aegyce.com/marketplace/catalog.json`.
 
 Users can then verify the certified package offline against this repository's `trust/` directory:
 

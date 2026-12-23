@@ -10,7 +10,7 @@ Aegyce OS 与独立命令行工具 [`agt`](https://github.com/Aegyce/agt)（`1.0
 
 | 信任级别 | 签名与分发方式 | 在 Aegyce OS 中的准入表现 |
 | --- | --- | --- |
-| **L1 · 官方认证（Certified）** | 开发者无需自备证书，使用 `agt pack` 生成可复现的 `.agt` 文件与 `SHA-256` 摘要后向 `Aegyce/aegyce-marketplace` 提交 Pull Request；通过自动安全检查与维护者审核后，由 **Aegyce 官方 CA 在隔离签名环境中对审核通过的同一 `.agt` 包代签**，并将最终 `SHA-256` 锁入 `catalog.json`。经核验的长期认证伙伴也可在本地生成密钥与 `publisher.csr`（绑定 `SAN URI: urn:aegyce:publisher:<namespace>`），由官方 CA 签发限定命名空间的证书，伙伴签名密钥始终留在自家主机。 | 离线对照内置官方根证书（`trust/publishers.pem`）、吊销列表（`trust/revocations.pem`）与策略（`trust/policy.json`）完成数字签名校验，自动标注为**官方认证（Certified）**并准入。 |
+| **L1 · 官方认证（Certified）** | 开发者无需自备证书，使用 `agt pack` 生成可复现的 `.agt` 文件与 `SHA-256` 摘要后向 `Aegyce/aegyce-marketplace` 提交 Pull Request；自动安全检查仅作前置预检，**最后一步始终须经维护者明确人工审批**（CI 通过绝不自动触发签名或发布），审批通过后由 **Aegyce 官方 CA 在隔离签名环境中对审核通过的同一 `.agt` 包代签**，并将最终 `SHA-256` 锁入 `catalog.json`。经核验的长期认证伙伴也可在人工审批后，凭本地生成的 `publisher.csr`（绑定 `SAN URI: urn:aegyce:publisher:<namespace>`）获签限定命名空间的证书，伙伴签名密钥始终留在自家主机。 | 离线对照内置官方根证书（`trust/publishers.pem`）、吊销列表（`trust/revocations.pem`）与策略（`trust/policy.json`）完成数字签名校验，自动标注为**官方认证（Certified）**并准入。 |
 | **L2 · 社区与开发者自签包（未认证）** | 未签名或开发者自建证书签名的 `.agt` 包，可用于本地调试和社区自由分享。**自签证书不会获得官方认证标识。** | 导入时明确标注为**未认证（Uncertified）**，须本机管理员通过 PAM 复验确认后才可安装。 |
 | **L3 · 企业私有 CA（可选）** | 企业使用内部 CA 为私有智能体签名。 | 仅在企业自家主机手动导入该内部根证书后生效，不影响公共市场认证状态。 |
 
@@ -53,21 +53,21 @@ Fork `Aegyce/aegyce-marketplace` 并在 [`catalog.json`](../catalog.json) 中补
 python3.12 scripts/validate_catalog.py
 ```
 
-### 4. 自动安全检查与维护者审核
+### 4. 自动安全预检与最终人工审批
 
-每条认证 Pull Request 在签名前都会经过自动检查与人工审核：
+> **不可绕过的最终关卡**：自动化 CI 检查（`agt verify` 安全规则检查与 `scripts/validate_catalog.py`）**仅用于前置预检**，CI 通过**绝不会自动触发**官方 CA 代签或上架发布。每条认证 Pull Request 在官方代签与合入 `catalog.json` 前，最后一步始终须经维护者明确**人工审批**通过。
 
-- **归档安全规则（`agt verify`）**：检查可复现 ZIP 结构、`META-INF/descriptor.pb` 字节一致性、两位版本号（`X.Y`）、禁止预编译二进制文件（ELF/PE/Mach-O/字节码）、禁止夹带密钥或凭据、禁止 `.venv` 与隐藏目录、要求显式 `python3.<minor>` shebang 且外部链接仅限 HTTPS。
-- **目录与仓库规范（`scripts/validate_catalog.py`）**：校验 `catalog.json` 结构、唯一 `agent_id`、`vX.Y` 标签匹配、64 位小写十六进制 `sha256`、信任根完整性、零符号链接与零敏感凭据泄露。
-- **维护者审核**：对照提交的 `SHA-256` 逐项复核 `[permissions]` 权限声明、脚本、钩子、MCP 配置与许可协议。
+1. **归档安全预检（`agt verify`）**：检查可复现 ZIP 结构、`META-INF/descriptor.pb` 字节一致性、两位版本号（`X.Y`）、禁止预编译二进制文件（ELF/PE/Mach-O/字节码）、禁止夹带密钥或凭据、禁止 `.venv` 与隐藏目录、要求显式 `python3.<minor>` shebang 且外部链接仅限 HTTPS。
+2. **目录与仓库预检（`scripts/validate_catalog.py`）**：校验 `catalog.json` 结构、唯一 `agent_id`、`vX.Y` 标签匹配、64 位小写十六进制 `sha256`、信任根完整性、零符号链接与零敏感凭据泄露。
+3. **最终人工审批**：维护者对照提交的 `SHA-256` 人工复核 `[permissions]` 权限声明、脚本、钩子、MCP 配置与许可协议，并明确签批是否准予官方代签与上架。
 
-### 5. 官方 CA 代签、锁定摘要并自动同步官网
+### 5. 官方 CA 代签、锁定摘要并同步官网
 
-审核通过后：
+仅在维护者明确人工审批通过后：
 
-1. **Aegyce 官方 CA 在隔离签名环境中对审核通过的同一 `.agt` 文件代签**，写入 `META-INF/signature.cms`、`META-INF/signer.der` 及必要的中间证书链。
+1. **Aegyce 官方 CA 在隔离签名环境中对经人工审批通过的同一 `.agt` 文件代签**，写入 `META-INF/signature.cms`、`META-INF/signer.der` 及必要的中间证书链。
 2. 仓库将最终已签名 `.agt` 文件的 `SHA-256` 摘要与 `agent_source_id` 锁入 `catalog.json` 并合入 `main` 分支。
-3. 合入 `main` 后，`.github/workflows/sync-catalog.yml` 会自动把最新目录同步至 `https://aegyce.com/marketplace/catalog.json`。
+3. 经人工审批合入 `main` 后，`.github/workflows/sync-catalog.yml` 会自动把最新目录同步至 `https://aegyce.com/marketplace/catalog.json`。
 
 用户随后可使用本仓库 [`trust/`](../trust/) 目录离线校验已认证的 `.agt` 文件：
 

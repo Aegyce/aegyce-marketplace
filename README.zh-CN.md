@@ -36,7 +36,7 @@ agt verify --trust-dir trust/ aesy-1.0.agt
 
 1. 使用 `agt init` 与 `agt pack` 在本地打包并检查完整性，随后在源码仓库发布包含不可变 `.agt` 文件与 `.sha256` 校验文件的 GitHub Release。
 2. 向 `Aegyce/aegyce-marketplace` 提交 Pull Request，在 `catalog.json` 中添加对应条目。
-3. 通过自动安全检查（`agt verify` 规则检查与 `scripts/validate_catalog.py`）及维护者审核后，由 **Aegyce 官方 CA 在隔离签名环境中对审核通过的同一 `.agt` 文件代签**并锁定 `SHA-256` 写入 `catalog.json`（经核验的长期认证伙伴也可提交 `publisher.csr` 获签限定命名空间的证书）。
+3. 自动化检查（`agt verify` 规则检查与 `scripts/validate_catalog.py`）**仅作前置预检**，CI 通过**绝不会自动触发**官方签名或发布。**最后一步始终须经维护者明确人工审批通过**，再由 **Aegyce 官方 CA 在隔离签名环境中对审核通过的同一 `.agt` 文件代签**并锁定 `SHA-256` 写入 `catalog.json`（经核验的长期认证伙伴也可在人工审批后凭 `publisher.csr` 获签限定命名空间的证书）。
 
 - **L1 · 官方认证（Certified）**：经 Aegyce 官方 CA 代签（或认证伙伴证书签名）并锁入 `catalog.json`，Aegyce OS 离线自动校验通过。
 - **L2 · 社区与自签包（未认证）**：可用于本地调试与社区分享，Aegyce OS 导入时标注为未认证，须本机管理员确认（自签证书不会获得官方认证标识）。
