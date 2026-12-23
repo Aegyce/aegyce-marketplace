@@ -2,20 +2,20 @@
 
 [![简体中文（当前）](https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-8C2F39?style=flat-square)](README.zh-CN.md) [![English (available)](https://img.shields.io/badge/English-555555?style=flat-square)](README.md)
 
-**Aegyce Marketplace** 是 [Aegyce OS](https://github.com/Aegyce/Aegyce)（[aegyce.com](https://aegyce.com)）的官方 **`.agt`** Agent 能力包目录、Release 校验锁定索引与发布者公开验签根仓库，同时提供在其他 AI 工具中直接使用 `.agt` 包的通用指南。
+**Aegyce Marketplace** 是 [Aegyce OS](https://github.com/Aegyce/Aegyce)（[aegyce.com](https://aegyce.com)）的官方 **`.agt`** 智能体目录、认证 Pull Request 受理与官方 CA 代签入口、Release 摘要锁定索引及公开信任根/吊销列表仓库。认证条目合入 `catalog.json` 后会自动同步至 `https://aegyce.com/marketplace/catalog.json`。本仓库同时提供在其他 AI 工具中复用 `.agt` 包的通用指南。
 
-## 官方 `.agt` Agent 目录（`1.0`）
+## 官方 `.agt` 智能体目录（`1.0`）
 
-机器可读索引维护在 [`catalog.json`](catalog.json)（`schema_version = "aegyce-marketplace/1"`），公开验签根证书、吊销列表与发布者信任策略位于 [`trust/`](trust/)（`publishers.pem`、`revocations.pem`、`policy.json`）。
+机器可读目录维护在 [`catalog.json`](catalog.json)（`schema_version = "aegyce-marketplace/1"`），公开根证书、吊销列表与发布者信任策略位于 [`trust/`](trust/)（`publishers.pem`、`revocations.pem`、`policy.json`）。
 
 | Agent 标识 | 显示名称 | 类型 | 版本 | Python | 分发方式 | 职责简介 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `aesy` | Aesy | `general` | `1.0` | `3.12` | [GitHub Release `v1.0`](https://github.com/Aegyce/agent-aesy/releases/tag/v1.0)（`aesy-1.0.agt`） | 本机非跨系统场景下的内置通用 Agent，承接未匹配领域专家的本机日常分析、公文起草、只读系统核查、网页检索、工作区编程与 Python 执行等任务。 |
-| `aeco` | Aeco | `collaboration` | `1.0` | `3.12` | 随 Aegyce OS `1.0` 内置交付 | 跨系统场景下在本机使用的内置通用 Agent，承接未匹配领域专家的跨主机对等协作与协议转交。 |
+| `aesy` | Aesy | `general` | `1.0` | `3.12` | [GitHub Release `v1.0`](https://github.com/Aegyce/agent-aesy/releases/tag/v1.0)（`aesy-1.0.agt`） | 本机非跨系统场景下的内置通用 Agent，处理本机日常分析、公文起草、只读系统检查、网页检索、工作区编程与 Python 脚本等任务。 |
+| `aeco` | Aeco | `collaboration` | `1.0` | `3.12` | 随 Aegyce OS `1.0` 内置交付 | 跨系统场景下在本机使用的内置通用 Agent，负责跨主机对等协作与任务委派。 |
 | `app-compat` | AppCompat | `domain` | `1.0` | `3.12` | 随 Aegyce OS `1.0` 内置交付 | 诊断应用程序在当前 Aegyce OS 运行所需的动态库、解释器与依赖条件，并生成可验证的运行环境适配方案。 |
-| `codecraft` | CodeCraft | `domain` | `1.0` | `3.12` | 随 Aegyce OS `1.0` 内置交付 | 在受控工作区内承担代码仓库测绘、功能实现、测试调试与代码审查重构任务。 |
+| `codecraft` | CodeCraft | `domain` | `1.0` | `3.12` | 随 Aegyce OS `1.0` 内置交付 | 在独立工作区内完成代码仓库梳理、功能开发、测试调试与代码审查重构任务。 |
 | `doccraft` | DocCraft | `domain` | `1.0` | `3.12` | 随 Aegyce OS `1.0` 内置交付 | 在工作区内起草、审校与整理技术文档、GB/T 9704—2012 公文及交付报告。 |
-| `sysops` | SysOps | `domain` | `1.0` | `3.12` | 随 Aegyce OS `1.0` 内置交付 | 分析系统健康指标、预测容量趋势、定位运行故障，并执行有边界且带检查点的受控修复。 |
+| `sysops` | SysOps | `domain` | `1.0` | `3.12` | 随 Aegyce OS `1.0` 内置交付 | 分析系统健康指标、预测容量趋势、定位运行故障，并执行有边界且支持版本回滚的检查点修复。 |
 
 ## 在 Aegyce OS 中验证与安装
 
@@ -28,13 +28,28 @@ agt inspect aesy-1.0.agt
 agt verify --trust-dir trust/ aesy-1.0.agt
 ```
 
-3. 在 Aegyce OS 中通过 `/agents` 导入和管理 Agent。经官方发布者信任根签名的认证包自动完成验签准入；未认证能力包须经本机管理员 PAM 复验确认。
+3. 在 Aegyce OS 中通过 `/agents` 导入和管理 Agent。官方认证包会离线对照内置官方根证书自动完成校验；社区或自签包会明确标注为未认证，须本机管理员通过 PAM 复验确认后才可导入。
+
+## 提交智能体申请官方认证
+
+开发者申请官方认证上架时**无需自备证书**：
+
+1. 使用 `agt init` 与 `agt pack` 在本地打包并检查完整性，随后在源码仓库发布包含不可变 `.agt` 文件与 `.sha256` 校验文件的 GitHub Release。
+2. 向 `Aegyce/aegyce-marketplace` 提交 Pull Request，在 `catalog.json` 中添加对应条目。
+3. 通过自动安全检查（`agt verify` 规则检查与 `scripts/validate_catalog.py`）及维护者审核后，由 **Aegyce 官方 CA 在隔离签名环境中对审核通过的同一 `.agt` 文件代签**并锁定 `SHA-256` 写入 `catalog.json`（经核验的长期认证伙伴也可提交 `publisher.csr` 获签限定命名空间的证书）。
+
+- **L1 · 官方认证（Certified）**：经 Aegyce 官方 CA 代签（或认证伙伴证书签名）并锁入 `catalog.json`，Aegyce OS 离线自动校验通过。
+- **L2 · 社区与自签包（未认证）**：可用于本地调试与社区分享，Aegyce OS 导入时标注为未认证，须本机管理员确认（自签证书不会获得官方认证标识）。
+- **L3 · 企业私有 CA（可选）**：企业可用内部 CA 为私有智能体签名，并仅在自家主机手动导入企业根证书。
+
+完整步骤、应急吊销机制（`trust/revocations.pem` 与 `trust/policy.json`）以及可选本地 OpenSSL 3.x Ed25519 命令见[智能体认证与官方代签流程](docs/certification-workflow.zh-CN.md)。
 
 ## 使用文档与跨工具复用
 
-- [`agt` 命令行工具与库](https://github.com/Aegyce/agt)：独立纯 Rust 工具链（`1.0`），支持创建、打包、签名、验证、查看与安全解包 `.agt` 能力包。
-- [`.agt` 能力包格式与验签说明](docs/agt-format.zh-CN.md)：确定性 ZIP 目录结构、`META-INF/descriptor.pb`、清单与签名校验，以及 Aegyce OS 导入流程。
-- [在其他 AI 工具中使用 `.agt` 能力包](docs/using-agt-with-other-ai-tools.zh-CN.md)：解包 `.agt` 归档并在 Aegyce OS 之外复用其规则、Skill、知识库、记忆结构、MCP 配置与 Python `3.12` 工具的通用实践指南。
+- [`agt` 命令行工具与库](https://github.com/Aegyce/agt)：独立纯 Rust 工具链（`1.0`），支持初始化、打包、签名、校验、查看与解包 `.agt` 文件。
+- [智能体认证与官方代签流程](docs/certification-workflow.zh-CN.md)：零证书提交 PR、三级信任体系、官方 CA 代签、吊销列表机制以及可选本地/企业私有 CA 签名命令。
+- [`.agt` 智能体包格式与校验说明](docs/agt-format.zh-CN.md)：可复现 ZIP 目录结构、`META-INF/descriptor.pb`、清单与数字签名校验，以及 Aegyce OS 导入流程。
+- [在其他 AI 工具中使用 `.agt` 智能体包](docs/using-agt-with-other-ai-tools.zh-CN.md)：解包 `.agt` 归档并在 Aegyce OS 之外复用规则、Skill、知识库、记忆结构、MCP 配置与 Python `3.12` 工具的通用实践指南。
 
 ## 许可协议
 

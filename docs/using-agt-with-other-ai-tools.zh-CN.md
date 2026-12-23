@@ -12,7 +12,7 @@
 sha256sum -c aesy-1.0.agt.sha256
 ```
 
-如本机装有离线 `agt` 工具，还可对照 [`../trust/`](../trust/) 公开信任目录验证密码学签名：
+如本机装有离线 `agt` 工具，还可对照 [`../trust/`](../trust/) 公开信任目录验证数字签名：
 
 ```bash
 agt verify --trust-dir trust/ aesy-1.0.agt
@@ -70,4 +70,5 @@ Aegyce 官方原创 `.agt` 能力包采用 [CC BY-NC 4.0](../LICENSE) 许可协�
 ## 相关文档
 
 - [返回 Aegyce Marketplace 首页](../README.zh-CN.md)
-- [`.agt` 能力包格式与验签说明](agt-format.zh-CN.md)
+- [智能体认证与官方代签流程](certification-workflow.zh-CN.md)
+- [`.agt` 智能体包格式与校验说明](agt-format.zh-CN.md)

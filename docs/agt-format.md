@@ -51,4 +51,5 @@ In Aegyce OS `1.0`, manage and import `.agt` archives from the terminal interfac
 ## Related Guides
 
 - [Back to Aegyce Marketplace](../README.md)
+- [Agent Certification & Official Co-Signing Workflow](certification-workflow.md)
 - [Using `.agt` Packages with Other AI Tools](using-agt-with-other-ai-tools.md)

@@ -70,4 +70,5 @@ Original Aegyce `.agt` packages are licensed under [CC BY-NC 4.0](../LICENSE). C
 ## Related Guides
 
 - [Back to Aegyce Marketplace](../README.md)
+- [Agent Certification & Official Co-Signing Workflow](certification-workflow.md)
 - [`.agt` Package Format & Verification](agt-format.md)

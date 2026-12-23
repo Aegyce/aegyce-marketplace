@@ -2,7 +2,7 @@
 
 [![English (current)](https://img.shields.io/badge/English-8C2F39?style=flat-square)](README.md) [![简体中文 (available)](https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-555555?style=flat-square)](README.zh-CN.md)
 
-**Aegyce Marketplace** is the official **`.agt`** agent catalog, release checksum index, and publisher trust-root registry for [Aegyce OS](https://github.com/Aegyce/Aegyce) ([aegyce.com](https://aegyce.com)). It also provides a practical, tool-agnostic guide for using `.agt` packages in other AI tools.
+**Aegyce Marketplace** is the official **`.agt`** agent catalog, Pull Request certification and official CA co-signing intake repository, release checksum lock, and public trust-root/CRL registry for [Aegyce OS](https://github.com/Aegyce/Aegyce) ([aegyce.com](https://aegyce.com)). Merging a certified entry into `catalog.json` automatically syncs `https://aegyce.com/marketplace/catalog.json`. It also provides a practical, tool-agnostic guide for using `.agt` packages in other AI tools.
 
 ## Official `.agt` Agent Catalog (`1.0`)
 
@@ -28,12 +28,27 @@ agt inspect aesy-1.0.agt
 agt verify --trust-dir trust/ aesy-1.0.agt
 ```
 
-3. Import or manage the agent inside Aegyce OS via `/agents`. Certified packages match the official publisher trust roots automatically; uncertified packages require local administrator PAM confirmation.
+3. Import or manage the agent inside Aegyce OS via `/agents`. Official certified packages verify offline automatically against the built-in publisher root CA; unsigned or self-signed community packages are labeled **Uncertified** and require local administrator PAM confirmation.
+
+## Submit an Agent for Official Certification
+
+Developers do **not** need to generate certificates to apply for Official Certified listing:
+
+1. Build and check your package locally with `agt init` and `agt pack`, then publish the immutable `.agt` archive and `.sha256` checksum on GitHub Releases.
+2. Open a Pull Request to `Aegyce/aegyce-marketplace` adding your entry to `catalog.json`.
+3. After automated security checks (`agt verify` guards + `scripts/validate_catalog.py`) and maintainer review, the **Aegyce official CA co-signs the exact reviewed `.agt` archive** in an isolated signing environment and locks its final `SHA-256` in `catalog.json` (verified long-term partners may also submit a `publisher.csr` for a namespace-scoped certificate).
+
+- **L1 · Official Certified**: Co-signed by the Aegyce official CA (or a verified partner certificate) and locked in `catalog.json`; verified offline automatically in Aegyce OS.
+- **L2 · Community / Self-Signed**: Test locally or share freely; labeled **Uncertified** in Aegyce OS and requires local admin PAM confirmation (self-signed certs never grant Certified status).
+- **L3 · Enterprise Private CA (Optional)**: Sign internal agents with an internal CA trusted only on your organization's hosts.
+
+Read the complete [Agent Certification & Official Co-Signing Workflow](docs/certification-workflow.md) for submission steps, revocation (`trust/revocations.pem` & `trust/policy.json`), and optional local OpenSSL 3.x Ed25519 commands.
 
 ## Documentation & Cross-AI Usage
 
 - [`agt` CLI & Library](https://github.com/Aegyce/agt): Standalone Rust tool (`1.0`) for creating, packing, signing, verifying, inspecting, and unpacking `.agt` packages.
-- [`.agt` Package Format & Verification](docs/agt-format.md): Deterministic ZIP archive layout, `META-INF/descriptor.pb`, manifest/signature verification, and Aegyce OS import flow.
+- [Agent Certification & Official Co-Signing Workflow](docs/certification-workflow.md): Zero-certificate PR submission, three trust tiers, official CA co-signing, CRL revocation, and optional local/enterprise signing.
+- [`.agt` Package Format & Verification](docs/agt-format.md): Reproducible ZIP archive layout, `META-INF/descriptor.pb`, manifest/signature verification, and Aegyce OS import flow.
 - [Using `.agt` Packages with Other AI Tools](docs/using-agt-with-other-ai-tools.md): Practical guide for unpacking `.agt` bundles and reusing their rules, skills, knowledge, memory schema, MCP configs, and Python `3.12` tools outside Aegyce OS.
 
 ## License
