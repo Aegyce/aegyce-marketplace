@@ -20,7 +20,7 @@ The machine-readable catalog is maintained in [`catalog.json`](catalog.json) (`s
 ## Install & Verify in Aegyce OS
 
 1. Download the signed `.agt` archive and `.sha256` checksum from the agent repository's GitHub Releases (for example, [`Aegyce/agent-aesy` Releases](https://github.com/Aegyce/agent-aesy/releases)).
-2. Verify archive integrity and publisher signature against the public trust directory in [`trust/`](trust/):
+2. Verify archive integrity and publisher signature against the public trust directory in [`trust/`](trust/) using the standalone [`agt`](https://github.com/Aegyce/agt) CLI (`1.0`):
 
 ```bash
 sha256sum -c aesy-1.0.agt.sha256
@@ -32,6 +32,7 @@ agt verify --trust-dir trust/ aesy-1.0.agt
 
 ## Documentation & Cross-AI Usage
 
+- [`agt` CLI & Library](https://github.com/Aegyce/agt): Standalone Rust tool (`1.0`) for creating, packing, signing, verifying, inspecting, and unpacking `.agt` packages.
 - [`.agt` Package Format & Verification](docs/agt-format.md): Deterministic ZIP archive layout, `META-INF/descriptor.pb`, manifest/signature verification, and Aegyce OS import flow.
 - [Using `.agt` Packages with Other AI Tools](docs/using-agt-with-other-ai-tools.md): Practical guide for unpacking `.agt` bundles and reusing their rules, skills, knowledge, memory schema, MCP configs, and Python `3.12` tools outside Aegyce OS.
 

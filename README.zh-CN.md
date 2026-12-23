@@ -20,7 +20,7 @@
 ## 在 Aegyce OS 中验证与安装
 
 1. 从对应 Agent 仓库的 GitHub Releases 下载已签名的 `.agt` 交付包及 `.sha256` 校验文件（例如 [`Aegyce/agent-aesy` Releases](https://github.com/Aegyce/agent-aesy/releases)）。
-2. 使用本仓库 [`trust/`](trust/) 中的公开信任目录校验完整性与签名：
+2. 使用独立的 [`agt`](https://github.com/Aegyce/agt) 命令行工具（`1.0`），对照本仓库 [`trust/`](trust/) 中的公开信任目录校验完整性与签名：
 
 ```bash
 sha256sum -c aesy-1.0.agt.sha256
@@ -32,6 +32,7 @@ agt verify --trust-dir trust/ aesy-1.0.agt
 
 ## 使用文档与跨工具复用
 
+- [`agt` 命令行工具与库](https://github.com/Aegyce/agt)：独立纯 Rust 工具链（`1.0`），支持创建、打包、签名、验证、查看与安全解包 `.agt` 能力包。
 - [`.agt` 能力包格式与验签说明](docs/agt-format.zh-CN.md)：确定性 ZIP 目录结构、`META-INF/descriptor.pb`、清单与签名校验，以及 Aegyce OS 导入流程。
 - [在其他 AI 工具中使用 `.agt` 能力包](docs/using-agt-with-other-ai-tools.zh-CN.md)：解包 `.agt` 归档并在 Aegyce OS 之外复用其规则、Skill、知识库、记忆结构、MCP 配置与 Python `3.12` 工具的通用实践指南。
 

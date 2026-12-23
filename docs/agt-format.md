@@ -26,7 +26,7 @@ Every `.agt` archive uses standard ZIP packaging with sorted, deterministic entr
 
 ## Verification
 
-Before installing or unpacking a downloaded `.agt` archive, verify its SHA-256 digest and inspect or validate its manifest and signature against the public trust roots in [`../trust/`](../trust/):
+Before installing or unpacking a downloaded `.agt` archive, verify its SHA-256 digest and inspect or validate its manifest and signature with the standalone [`agt`](https://github.com/Aegyce/agt) CLI (`1.0`) against the public trust roots in [`../trust/`](../trust/):
 
 ```bash
 sha256sum -c aesy-1.0.agt.sha256
@@ -37,6 +37,8 @@ agt verify --trust-dir trust/ aesy-1.0.agt
 - `sha256sum -c` checks the downloaded archive against the published `.sha256` file (or compare against the locked `sha256` field in [`../catalog.json`](../catalog.json)).
 - `agt inspect` reads `META-INF/descriptor.pb` and `META-INF/manifest.json` directly without executing any package code.
 - `agt verify --trust-dir trust/` verifies archive entry hashes, `META-INF/descriptor.pb` equivalence, the RFC 5652 CMS signature, the publisher CA certificate (`trust/publishers.pem`), the revocation list (`trust/revocations.pem`), and the certified publisher policy (`trust/policy.json`).
+
+For the full `.agt` specification and `init`/`pack`/`sign`/`verify`/`inspect`/`unpack` CLI reference, see [Aegyce/agt](https://github.com/Aegyce/agt).
 
 ## Installing in Aegyce OS
 

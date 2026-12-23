@@ -26,7 +26,7 @@
 
 ## 校验与验签
 
-在安装或解包下载的 `.agt` 文件前，先核验 SHA-256 摘要，并对照 [`../trust/`](../trust/) 中的公开信任目录检查清单与签名：
+在安装或解包下载的 `.agt` 文件前，先核验 SHA-256 摘要，并使用独立的 [`agt`](https://github.com/Aegyce/agt) 命令行工具（`1.0`）对照 [`../trust/`](../trust/) 中的公开信任目录检查清单与签名：
 
 ```bash
 sha256sum -c aesy-1.0.agt.sha256
@@ -37,6 +37,8 @@ agt verify --trust-dir trust/ aesy-1.0.agt
 - `sha256sum -c` 用于对照发布的 `.sha256` 文件校验完整性（也可直接与 [`../catalog.json`](../catalog.json) 中锁定的 `sha256` 字段比对）。
 - `agt inspect` 直接读取 `META-INF/descriptor.pb` 与 `META-INF/manifest.json`，不执行包内任何脚本。
 - `agt verify --trust-dir trust/` 校验归档内全部文件哈希、`META-INF/descriptor.pb` 一致性、RFC 5652 CMS 签名、官方发布者根证书（`trust/publishers.pem`）、吊销列表（`trust/revocations.pem`）以及发布者信任策略（`trust/policy.json`）。
+
+完整 `.agt` 格式规范以及 `init`/`pack`/`sign`/`verify`/`inspect`/`unpack` 命令参考见 [Aegyce/agt](https://github.com/Aegyce/agt)。
 
 ## 在 Aegyce OS 中安装
 
