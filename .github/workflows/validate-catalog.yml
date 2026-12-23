@@ -1,4 +1,9 @@
-name: Validate .agt catalog
+name: Validate .agt catalog (PR pre-screen)
+
+# Automated pre-screening ONLY.
+# Passing this workflow NEVER triggers official CA co-signing or publication.
+# Every certification PR requires explicit human maintainer approval in the
+# protected `official-signing` environment (`certify-and-sign.yml`).
 
 on:
   push:
@@ -15,8 +20,17 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Check out repository
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa1551a30e30af803 # v6
       - name: Run catalog unit tests
         run: python3 -m unittest discover -s tests -v
       - name: Validate catalog, trust roots, and repository hygiene
         run: python3 scripts/validate_catalog.py
+      - name: Note mandatory human approval gate on Pull Requests
+        if: github.event_name == 'pull_request'
+        run: |
+          {
+            echo "## Automated Pre-Screening Passed"
+            echo ""
+            echo "Automated catalog and hygiene checks are **pre-screening only** and never auto-sign or auto-publish packages."
+            echo "Next step: a maintainer reviews the submitted \`.agt\` archive and triggers \`certify-and-sign.yml\` after clicking **Approve and deploy** in the protected \`official-signing\` environment."
+          } >> "${GITHUB_STEP_SUMMARY}"

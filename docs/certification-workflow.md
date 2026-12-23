@@ -10,7 +10,7 @@ Aegyce OS and the standalone [`agt`](https://github.com/Aegyce/agt) CLI (`1.0`) 
 
 | Tier | Package Source & Signing | Behavior in Aegyce OS |
 | --- | --- | --- |
-| **L1 · Official Certified (`Certified`)** | Developer submits an unsigned, reproducible `.agt` archive and `SHA-256` via Pull Request to `Aegyce/aegyce-marketplace`. Automated security checks run as pre-screening only; **explicit human maintainer approval is always the mandatory final step** (passing CI never auto-triggers signing or publishing). Only after human approval does the **Aegyce official CA co-sign the exact reviewed `.agt` archive in an isolated signing environment** and lock its final `SHA-256` in `catalog.json`. Verified long-term partners may alternatively submit a `publisher.csr` bound to `SAN URI: urn:aegyce:publisher:<namespace>` for human-approved namespace certificate issuance while their signing key never leaves their host. | Verified offline against built-in official root certificates (`trust/publishers.pem`), CRLs (`trust/revocations.pem`), and policy (`trust/policy.json`); marked **Certified** and admitted automatically. |
+| **L1 · Official Certified (`Certified`)** | Developer submits an unsigned, reproducible `.agt` archive and `SHA-256` via Pull Request to `Aegyce/aegyce-marketplace`. Automated CI checks run as pre-screening only; **explicit human maintainer approval in the GitHub protected `official-signing` environment is always the mandatory final step** (passing CI never auto-triggers signing or publishing). Only after the maintainer clicks **Approve and deploy** does `.github/workflows/certify-and-sign.yml` use the **Intermediate Co-Signing CA (`CA:TRUE,pathlen:0`)** to issue an **ephemeral per-signing Ed25519 leaf certificate** (`SAN URI: urn:aegyce:publisher:<namespace>`), run `agt sign --chain`, verify the full chain offline against `trust/`, publish the signed `.agt`, and lock its final `SHA-256` in `catalog.json` (the top-level Root CA signing key always stays strictly offline). Verified long-term partners may alternatively submit a `publisher.csr` bound to `SAN URI: urn:aegyce:publisher:<namespace>` for human-approved namespace certificate issuance while their signing key never leaves their host. | Verified offline against built-in official root certificates (`trust/publishers.pem`), CRLs (`trust/revocations.pem`), and policy (`trust/policy.json`); marked **Certified** and admitted automatically. |
 | **L2 · Community / Self-Signed (`Uncertified`)** | Unsigned or developer self-signed `.agt` archives for local testing or direct community sharing. **Self-signed certificates never grant Official Certified status.** | Explicitly labeled **Uncertified**; requires explicit local administrator confirmation (PAM re-authentication) in Aegyce OS before import. |
 | **L3 · Enterprise Private CA (Optional)** | Internal agents signed with an organization's own internal CA. | Trusted only on hosts where the organization explicitly imports its internal root CA; does not affect public Marketplace certification. |
 
@@ -61,13 +61,14 @@ python3.12 scripts/validate_catalog.py
 2. **Automated Catalog & Hygiene Pre-Screening (`scripts/validate_catalog.py`)**: Verifies `catalog.json` schema, unique `agent_id`, matching `vX.Y` tag, 64-character lowercase hex `sha256`, trust root integrity, zero symlinks, and zero credential leaks.
 3. **Final Human Maintainer Approval**: Maintainers manually inspect declared `[permissions]`, scripts, hooks, MCP config, and license compliance against the exact `.agt` archive referenced by your `SHA-256`, and explicitly approve or reject the certification request.
 
-### 5. Official CA Co-Signing, Catalog Lock & Live Sync
+### 5. Official CA Co-Signing (`official-signing`), Catalog Lock & Live Sync
 
-Only after explicit human maintainer approval:
+Only after explicit human maintainer review and clicking **Approve and deploy** in the GitHub Protected Environment **`official-signing`** (`.github/workflows/certify-and-sign.yml`):
 
-1. The **Aegyce official CA co-signs the exact human-approved `.agt` archive** in an isolated signing environment (attaching `META-INF/signature.cms`, `META-INF/signer.der`, and any required intermediate chain).
-2. The final signed `.agt` `SHA-256` digest and `agent_source_id` are locked in `catalog.json` and the PR is merged into `main`.
-3. On merge to `main` (which occurs only after human approval), `.github/workflows/sync-catalog.yml` automatically syncs `catalog.json` to `https://aegyce.com/marketplace/catalog.json`.
+1. **Exact Digest & Security Verification**: The workflow downloads the submitted `.agt`, enforces byte-for-byte `expected_sha256` equality, and runs the SHA-256-verified `agt 1.0` binary (`agt verify` and `agt inspect`) to extract `agent_id`, `version`, and `source_namespace`.
+2. **Intermediate Co-Signing CA & Ephemeral Leaf Certificate**: Using the scoped **Intermediate Co-Signing CA (`CA:TRUE,pathlen:0`)** stored only in `official-signing` Environment Secrets (the top-level **Root CA signing key always stays offline**), the workflow generates a fresh, single-use Ed25519 leaf signing key and certificate carrying `SAN URI: urn:aegyce:publisher:<source_namespace>`, `digitalSignature`, and `codeSigning`.
+3. **Co-Sign, Scrub & Offline Chain Check**: The workflow runs `agt sign --cert leaf.pem --key leaf.key --chain intermediate.pem`, immediately destroys the temporary key files, and verifies the signed `.agt` offline via `agt verify --trust-dir ./trust` (proving `leaf -> intermediate -> trust/publishers.pem` against `trust/revocations.pem`).
+4. **Release, Catalog Lock & Website Sync**: The signed `.agt` and `.sha256` are published to an immutable GitHub Release, the locked `SHA-256` is merged into `catalog.json` on `main`, and `.github/workflows/sync-catalog.yml` automatically updates `https://aegyce.com/marketplace/catalog.json`.
 
 Users can then verify the certified package offline against this repository's `trust/` directory:
 
@@ -82,11 +83,11 @@ The [`trust/`](../trust/) directory publishes all verification material required
 
 | File | Purpose |
 | --- | --- |
-| `trust/publishers.pem` | Public PEM X.509 root certificates of the Aegyce official publisher CA. |
-| `trust/revocations.pem` | PEM X.509 v2 Certificate Revocation Lists (CRLs) signed by each active CA. |
+| `trust/publishers.pem` | Public PEM X.509 root certificates of the Aegyce official publisher CA (whose signing key remains strictly offline). |
+| `trust/revocations.pem` | PEM X.509 v2 Certificate Revocation Lists (CRLs) covering both the offline Root CA and active Intermediate Co-Signing CA. |
 | `trust/policy.json` | Certified publisher namespaces (`certified`) and revoked public key SPKI SHA-256 digests (`revoked_keys`). |
 
-If a certified package or publisher signing key is compromised, maintainers immediately publish a revocation entry in `trust/revocations.pem` (CRL) and `trust/policy.json` (`revoked_keys`). Both Aegyce OS and `agt verify --trust-dir` enforce revocations offline and immediately refuse affected archives.
+If a certified package, partner key, or the Intermediate Co-Signing CA is ever compromised, maintainers immediately revoke it via `trust/revocations.pem` (CRL signed by the offline Root CA or Intermediate CA) and `trust/policy.json` (`revoked_keys`) without rotating the Root CA. Both Aegyce OS and `agt verify --trust-dir` enforce revocations offline and immediately refuse affected archives.
 
 ## Optional Advanced: Local Self-Signing & Enterprise Private CA
 

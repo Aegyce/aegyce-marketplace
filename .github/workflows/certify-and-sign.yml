@@ -1,0 +1,365 @@
+name: Certify and official co-sign .agt
+
+# Manual maintainer-triggered official co-signing pipeline.
+# Bound to the GitHub Protected Environment `official-signing`:
+# GitHub halts execution until a Required Reviewer explicitly clicks
+# "Approve and deploy", so automated PR checks can never trigger signing.
+
+on:
+  workflow_dispatch:
+    inputs:
+      asset_url:
+        description: "HTTPS URL of the immutable .agt archive reviewed in the PR"
+        required: true
+        type: string
+      expected_sha256:
+        description: "Reviewed 64-character lowercase hex SHA-256 of the submitted .agt"
+        required: true
+        type: string
+      release_tag:
+        description: "Optional immutable release tag (defaults to cert-<agent_id>-v<version>)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: certify-and-sign
+  cancel-in-progress: false
+
+jobs:
+  certify-and-sign:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: official-signing
+    permissions:
+      contents: write
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa1551a30e30af803 # v6
+
+      - name: Validate inputs and check official-signing environment secrets
+        id: preflight
+        env:
+          ASSET_URL: ${{ inputs.asset_url }}
+          EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          INTER_CERT: ${{ secrets.OFFICIAL_INTERMEDIATE_CERT }}
+          INTER_KEY: ${{ secrets.OFFICIAL_INTERMEDIATE_KEY }}
+        run: |
+          set -euo pipefail
+
+          python3 - "${ASSET_URL}" <<'PY'
+          import sys
+          from urllib.parse import urlparse
+
+          raw = sys.argv[1]
+          if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+              raise SystemExit("::error::asset_url must not contain whitespace or control characters.")
+          parsed = urlparse(raw)
+          if parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password:
+              raise SystemExit("::error::asset_url must be a valid credential-free HTTPS URL.")
+          PY
+          if [[ ! "${EXPECTED_SHA256}" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::expected_sha256 must be a 64-character lowercase hexadecimal SHA-256 digest."
+            exit 1
+          fi
+          if [[ -n "${RELEASE_TAG}" && ! "${RELEASE_TAG}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::release_tag may only contain ASCII letters, digits, '.', '_' and '-'."
+            exit 1
+          fi
+
+          missing=()
+          [[ -n "${INTER_CERT}" ]] || missing+=("OFFICIAL_INTERMEDIATE_CERT")
+          [[ -n "${INTER_KEY}" ]] || missing+=("OFFICIAL_INTERMEDIATE_KEY")
+
+          if (( ${#missing[@]} > 0 )); then
+            echo "::notice::Official co-signing skipped: missing environment secrets (${missing[*]}) in 'official-signing'."
+            {
+              echo "## Official Co-Signing Setup Pending"
+              echo ""
+              echo "The protected environment \`official-signing\` is missing: \`${missing[*]}\`."
+              echo ""
+              echo "Configure the environment with Required Reviewers and upload the Intermediate Co-Signing CA certificate (\`OFFICIAL_INTERMEDIATE_CERT\`) and Ed25519 signing key (\`OFFICIAL_INTERMEDIATE_KEY\`), while keeping the top-level Root CA signing key strictly offline."
+              echo "See \`docs/certification-workflow.md\` for full setup details."
+            } >> "${GITHUB_STEP_SUMMARY}"
+            echo "ready=false" >> "${GITHUB_OUTPUT}"
+          else
+            echo "ready=true" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Download and verify pinned agt 1.0 binary
+        if: steps.preflight.outputs.ready == 'true'
+        env:
+          AGT_VERSION_TAG: v1.0
+          AGT_TARBALL: agt-linux-x86_64-1.0.tar.gz
+          AGT_PINNED_SHA256: db6d8086981f8936d10af12c21884935bdbccf4770c2166be95e96a3e73778e2
+        run: |
+          set -euo pipefail
+          umask 077
+          WORK="${RUNNER_TEMP}/sign-work"
+          mkdir -p "${WORK}/bin" "${WORK}/out" "${WORK}/keys"
+          chmod 700 "${WORK}" "${WORK}/keys"
+
+          BASE="https://github.com/Aegyce/agt/releases/download/${AGT_VERSION_TAG}"
+          curl -fsSL --proto '=https' --tlsv1.2 "${BASE}/${AGT_TARBALL}" -o "${WORK}/bin/${AGT_TARBALL}"
+          curl -fsSL --proto '=https' --tlsv1.2 "${BASE}/${AGT_TARBALL}.sha256" -o "${WORK}/bin/${AGT_TARBALL}.sha256"
+
+          (
+            cd "${WORK}/bin"
+            sha256sum -c "${AGT_TARBALL}.sha256"
+            printf '%s  %s\n' "${AGT_PINNED_SHA256}" "${AGT_TARBALL}" | sha256sum -c -
+            tar -xzf "${AGT_TARBALL}"
+          )
+
+          AGT_BIN="${WORK}/bin/agt-linux-x86_64-1.0/agt"
+          test -x "${AGT_BIN}"
+          ver="$("${AGT_BIN}" --version)"
+          echo "Verified tool: ${ver}"
+          [[ "${ver}" == "agt 1.0" ]] || { echo "::error::Unexpected agt version: ${ver}"; exit 1; }
+
+      - name: Fetch submitted .agt, verify expected SHA-256 and run security guards
+        if: steps.preflight.outputs.ready == 'true'
+        id: inspect
+        env:
+          ASSET_URL: ${{ inputs.asset_url }}
+          EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          WORK="${RUNNER_TEMP}/sign-work"
+          AGT_BIN="${WORK}/bin/agt-linux-x86_64-1.0/agt"
+
+          curl -fsSL --proto '=https' --tlsv1.2 --max-filesize 35000000 \
+            "${ASSET_URL}" -o "${WORK}/submitted.agt"
+
+          actual_sha256="$(sha256sum "${WORK}/submitted.agt" | awk '{print $1}')"
+          if [[ "${actual_sha256}" != "${EXPECTED_SHA256}" ]]; then
+            echo "::error::SHA-256 mismatch! expected=${EXPECTED_SHA256} actual=${actual_sha256}"
+            exit 1
+          fi
+          echo "Verified submitted .agt SHA-256: ${actual_sha256}"
+
+          "${AGT_BIN}" verify "${WORK}/submitted.agt" --json > "${WORK}/verify-pre.json"
+          "${AGT_BIN}" inspect "${WORK}/submitted.agt" --json > "${WORK}/inspect.json"
+
+          python3 - "${WORK}/inspect.json" "${WORK}/submitted.agt" "${GITHUB_OUTPUT}" <<'PY'
+          import json
+          import re
+          import sys
+          import zipfile
+          from pathlib import Path
+
+          info = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          with zipfile.ZipFile(sys.argv[2], "r") as zf:
+              manifest = json.loads(zf.read("META-INF/manifest.json").decode("utf-8"))
+
+          id_re = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+          ver_re = re.compile(r"^\d+\.\d+$")
+          py_re = re.compile(r"^3\.\d+$")
+          sha_re = re.compile(r"^[0-9a-f]{64}$")
+
+          agent_id = info["agent_id"]
+          display_name = info.get("name") or agent_id
+          kind = info["kind"]
+          version = info["agent_version"]
+          source_namespace = info["source_namespace"]
+          source_name = info["source_name"]
+          python_minor = info["python_minor"]
+          agent_source_id = manifest["agent_source_id"]
+
+          for label, val, rx in (
+              ("agent_id", agent_id, id_re),
+              ("source_namespace", source_namespace, id_re),
+              ("source_name", source_name, id_re),
+              ("agent_version", version, ver_re),
+              ("python_minor", python_minor, py_re),
+              ("agent_source_id", agent_source_id, sha_re),
+          ):
+              if not isinstance(val, str) or not rx.fullmatch(val):
+                  raise SystemExit(f"Invalid {label}: {val!r}")
+          if kind not in ("general", "collaboration", "domain"):
+              raise SystemExit(f"Invalid kind: {kind!r}")
+          if source_namespace == "system":
+              raise SystemExit("Reserved namespace 'system' is not allowed")
+
+          out_path = Path(sys.argv[3])
+          with out_path.open("a", encoding="utf-8") as fh:
+              fh.write(f"agent_id={agent_id}\n")
+              fh.write(f"display_name={display_name}\n")
+              fh.write(f"kind={kind}\n")
+              fh.write(f"agent_version={version}\n")
+              fh.write(f"source_namespace={source_namespace}\n")
+              fh.write(f"source_name={source_name}\n")
+              fh.write(f"python_minor={python_minor}\n")
+              fh.write(f"agent_source_id={agent_source_id}\n")
+              fh.write(f"asset_name={agent_id}-{version}.agt\n")
+          print(f"Inspected {agent_id} {version} ({source_namespace}/{source_name}, python={python_minor})")
+          PY
+
+      - name: Issue ephemeral leaf certificate, co-sign with chain, and verify offline
+        if: steps.preflight.outputs.ready == 'true'
+        id: sign
+        env:
+          INTER_CERT: ${{ secrets.OFFICIAL_INTERMEDIATE_CERT }}
+          INTER_KEY: ${{ secrets.OFFICIAL_INTERMEDIATE_KEY }}
+          AGENT_ID: ${{ steps.inspect.outputs.agent_id }}
+          AGENT_VERSION: ${{ steps.inspect.outputs.agent_version }}
+          SOURCE_NAMESPACE: ${{ steps.inspect.outputs.source_namespace }}
+          ASSET_NAME: ${{ steps.inspect.outputs.asset_name }}
+        run: |
+          set -euo pipefail
+          umask 077
+          WORK="${RUNNER_TEMP}/sign-work"
+          KEYS="${WORK}/keys"
+          OUT="${WORK}/out"
+          AGT_BIN="${WORK}/bin/agt-linux-x86_64-1.0/agt"
+
+          printf '%s\n' "${INTER_CERT}" > "${KEYS}/intermediate.pem"
+          printf '%s\n' "${INTER_KEY}" > "${KEYS}/intermediate.key"
+          chmod 600 "${KEYS}/intermediate.key"
+
+          # Generate ephemeral single-use Ed25519 leaf signing key and CSR
+          openssl genpkey -algorithm ED25519 -out "${KEYS}/leaf.key"
+          chmod 600 "${KEYS}/leaf.key"
+          openssl req -new -key "${KEYS}/leaf.key" -out "${KEYS}/leaf.csr" \
+            -subj "/CN=aegyce-cosign-${SOURCE_NAMESPACE}"
+
+          cat > "${KEYS}/leaf.ext" <<EOF
+          basicConstraints=critical,CA:FALSE
+          keyUsage=critical,digitalSignature
+          extendedKeyUsage=critical,codeSigning
+          subjectAltName=URI:urn:aegyce:publisher:${SOURCE_NAMESPACE}
+          EOF
+
+          openssl x509 -req \
+            -in "${KEYS}/leaf.csr" \
+            -CA "${KEYS}/intermediate.pem" \
+            -CAkey "${KEYS}/intermediate.key" \
+            -CAcreateserial \
+            -out "${KEYS}/leaf.pem" \
+            -days 365 \
+            -extfile "${KEYS}/leaf.ext"
+
+          "${AGT_BIN}" sign "${WORK}/submitted.agt" \
+            --cert "${KEYS}/leaf.pem" \
+            --key "${KEYS}/leaf.key" \
+            --chain "${KEYS}/intermediate.pem" \
+            --output "${OUT}/${ASSET_NAME}"
+
+          # Wipe ephemeral leaf and intermediate signing keys immediately
+          rm -rf "${KEYS}"
+
+          # Offline full-chain verification against repository trust/ directory
+          "${AGT_BIN}" verify --trust-dir ./trust "${OUT}/${ASSET_NAME}" --json > "${WORK}/verify-signed.json"
+          cat "${WORK}/verify-signed.json"
+
+          python3 - "${WORK}/verify-signed.json" "${GITHUB_OUTPUT}" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          res = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          if not (res.get("valid") and res.get("signed") and res.get("trust_verified")):
+              raise SystemExit(f"Offline trust-chain verification failed: {res}")
+          with Path(sys.argv[2]).open("a", encoding="utf-8") as fh:
+              fh.write(f"certified_namespace={'true' if res.get('certified_namespace') else 'false'}\n")
+          print("Verified full trust chain (leaf -> intermediate -> trust/publishers.pem + trust/revocations.pem).")
+          PY
+
+          (
+            cd "${OUT}"
+            sha256sum "${ASSET_NAME}" > "${ASSET_NAME}.sha256"
+          )
+          signed_sha256="$(awk '{print $1}' "${OUT}/${ASSET_NAME}.sha256")"
+          echo "signed_sha256=${signed_sha256}" >> "${GITHUB_OUTPUT}"
+
+      - name: Publish signed .agt release assets and print catalog.json snippet
+        if: steps.preflight.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          AGENT_ID: ${{ steps.inspect.outputs.agent_id }}
+          DISPLAY_NAME: ${{ steps.inspect.outputs.display_name }}
+          KIND: ${{ steps.inspect.outputs.kind }}
+          AGENT_VERSION: ${{ steps.inspect.outputs.agent_version }}
+          SOURCE_NAMESPACE: ${{ steps.inspect.outputs.source_namespace }}
+          PYTHON_MINOR: ${{ steps.inspect.outputs.python_minor }}
+          AGENT_SOURCE_ID: ${{ steps.inspect.outputs.agent_source_id }}
+          ASSET_NAME: ${{ steps.inspect.outputs.asset_name }}
+          SIGNED_SHA256: ${{ steps.sign.outputs.signed_sha256 }}
+          CERTIFIED_NS: ${{ steps.sign.outputs.certified_namespace }}
+          CUSTOM_TAG: ${{ inputs.release_tag }}
+          SUBMITTED_SHA256: ${{ inputs.expected_sha256 }}
+        run: |
+          set -euo pipefail
+          OUT="${RUNNER_TEMP}/sign-work/out"
+          TAG="${CUSTOM_TAG:-cert-${AGENT_ID}-v${AGENT_VERSION}}"
+
+          if gh release view "${TAG}" --repo "${REPO}" >/dev/null 2>&1; then
+            echo "::error::Release tag '${TAG}' already exists; use a fresh immutable tag."
+            exit 1
+          fi
+
+          gh release create "${TAG}" \
+            "${OUT}/${ASSET_NAME}" \
+            "${OUT}/${ASSET_NAME}.sha256" \
+            --repo "${REPO}" \
+            --title "Official Certified ${DISPLAY_NAME} ${AGENT_VERSION}" \
+            --notes "Co-signed via Aegyce official-signing protected environment after explicit human maintainer approval.
+
+          - Agent ID: \`${AGENT_ID}\`
+          - Version: \`${AGENT_VERSION}\`
+          - Publisher Namespace: \`${SOURCE_NAMESPACE}\`
+          - Reviewed Unsigned SHA-256: \`${SUBMITTED_SHA256}\`
+          - Official Co-Signed SHA-256: \`${SIGNED_SHA256}\`"
+
+          python3 - "${TAG}" "${GITHUB_STEP_SUMMARY}" <<'PY'
+          import json
+          import os
+          import sys
+          from pathlib import Path
+
+          tag = sys.argv[1]
+          summary_path = Path(sys.argv[2])
+          entry = {
+              "agent_id": os.environ["AGENT_ID"],
+              "display_name": os.environ["DISPLAY_NAME"],
+              "kind": os.environ["KIND"],
+              "version": os.environ["AGENT_VERSION"],
+              "format_version": "agt/1",
+              "publisher_namespace": os.environ["SOURCE_NAMESPACE"],
+              "agent_source_id": os.environ["AGENT_SOURCE_ID"],
+              "python_version": os.environ["PYTHON_MINOR"],
+              "distribution": "github-release",
+              "repository": f"https://github.com/{os.environ['REPO']}",
+              "release_tag": tag,
+              "asset_name": os.environ["ASSET_NAME"],
+              "sha256": os.environ["SIGNED_SHA256"],
+              "license": "CC-BY-NC-4.0",
+              "summary": {
+                  "en": "<fill bilingual English summary>",
+                  "zh-CN": "<填写中文简介>",
+              },
+          }
+          with summary_path.open("a", encoding="utf-8") as fh:
+              fh.write("## Official Co-Signing Completed\n\n")
+              fh.write(f"- **Release**: `https://github.com/{os.environ['REPO']}/releases/tag/{tag}`\n")
+              fh.write(f"- **Signed Asset**: `{os.environ['ASSET_NAME']}`\n")
+              fh.write(f"- **Signed SHA-256**: `{os.environ['SIGNED_SHA256']}`\n")
+              if os.environ["CERTIFIED_NS"] != "true":
+                  fh.write(
+                      f"\n> **Note**: Add `\"{os.environ['SOURCE_NAMESPACE']}\"` to `trust/policy.json` (`certified`) "
+                      "in the PR before merging.\n"
+                  )
+              fh.write("\n### Ready-to-Merge `catalog.json` Entry\n\n```json\n")
+              fh.write(json.dumps(entry, indent=2, ensure_ascii=False))
+              fh.write("\n```\n")
+          PY
+
+      - name: Scrub temporary workspace and key material
+        if: always()
+        run: rm -rf "${RUNNER_TEMP}/sign-work"

@@ -10,7 +10,7 @@ Aegyce OS 与独立命令行工具 [`agt`](https://github.com/Aegyce/agt)（`1.0
 
 | 信任级别 | 签名与分发方式 | 在 Aegyce OS 中的准入表现 |
 | --- | --- | --- |
-| **L1 · 官方认证（Certified）** | 开发者无需自备证书，使用 `agt pack` 生成可复现的 `.agt` 文件与 `SHA-256` 摘要后向 `Aegyce/aegyce-marketplace` 提交 Pull Request；自动安全检查仅作前置预检，**最后一步始终须经维护者明确人工审批**（CI 通过绝不自动触发签名或发布），审批通过后由 **Aegyce 官方 CA 在隔离签名环境中对审核通过的同一 `.agt` 包代签**，并将最终 `SHA-256` 锁入 `catalog.json`。经核验的长期认证伙伴也可在人工审批后，凭本地生成的 `publisher.csr`（绑定 `SAN URI: urn:aegyce:publisher:<namespace>`）获签限定命名空间的证书，伙伴签名密钥始终留在自家主机。 | 离线对照内置官方根证书（`trust/publishers.pem`）、吊销列表（`trust/revocations.pem`）与策略（`trust/policy.json`）完成数字签名校验，自动标注为**官方认证（Certified）**并准入。 |
+| **L1 · 官方认证（Certified）** | 开发者无需自备证书，使用 `agt pack` 生成可复现的 `.agt` 文件与 `SHA-256` 摘要后向 `Aegyce/aegyce-marketplace` 提交 Pull Request；自动安全检查仅作前置预检，**最后一步始终须由维护者在 GitHub `official-signing` 受保护环境中明确点击 Approve 完成人工审批**（CI 通过绝不自动触发签名或发布）。审批通过后，`.github/workflows/certify-and-sign.yml` 使用受限**中间代签 CA（`CA:TRUE,pathlen:0`）**签发**一次性 Ed25519 叶子证书**（绑定 `SAN URI: urn:aegyce:publisher:<namespace>`）执行 `agt sign --chain` 并离线校验完整信任链，将最终 `SHA-256` 锁入 `catalog.json`（顶级根 CA 签名密钥始终离线保管）。经核验的长期认证伙伴也可在人工审批后，凭本地生成的 `publisher.csr` 获签限定命名空间的证书，伙伴签名密钥始终留在自家主机。 | 离线对照内置官方根证书（`trust/publishers.pem`）、吊销列表（`trust/revocations.pem`）与策略（`trust/policy.json`）完成数字签名校验，自动标注为**官方认证（Certified）**并准入。 |
 | **L2 · 社区与开发者自签包（未认证）** | 未签名或开发者自建证书签名的 `.agt` 包，可用于本地调试和社区自由分享。**自签证书不会获得官方认证标识。** | 导入时明确标注为**未认证（Uncertified）**，须本机管理员通过 PAM 复验确认后才可安装。 |
 | **L3 · 企业私有 CA（可选）** | 企业使用内部 CA 为私有智能体签名。 | 仅在企业自家主机手动导入该内部根证书后生效，不影响公共市场认证状态。 |
 
@@ -61,13 +61,14 @@ python3.12 scripts/validate_catalog.py
 2. **目录与仓库预检（`scripts/validate_catalog.py`）**：校验 `catalog.json` 结构、唯一 `agent_id`、`vX.Y` 标签匹配、64 位小写十六进制 `sha256`、信任根完整性、零符号链接与零敏感凭据泄露。
 3. **最终人工审批**：维护者对照提交的 `SHA-256` 人工复核 `[permissions]` 权限声明、脚本、钩子、MCP 配置与许可协议，并明确签批是否准予官方代签与上架。
 
-### 5. 官方 CA 代签、锁定摘要并同步官网
+### 5. `official-signing` 官方 CA 代签、锁定摘要并同步官网
 
-仅在维护者明确人工审批通过后：
+仅在维护者完成人工复核并在 GitHub 受保护环境 **`official-signing`** 中明确点击 **Approve and deploy** 后，`.github/workflows/certify-and-sign.yml` 才会启动执行：
 
-1. **Aegyce 官方 CA 在隔离签名环境中对经人工审批通过的同一 `.agt` 文件代签**，写入 `META-INF/signature.cms`、`META-INF/signer.der` 及必要的中间证书链。
-2. 仓库将最终已签名 `.agt` 文件的 `SHA-256` 摘要与 `agent_source_id` 锁入 `catalog.json` 并合入 `main` 分支。
-3. 经人工审批合入 `main` 后，`.github/workflows/sync-catalog.yml` 会自动把最新目录同步至 `https://aegyce.com/marketplace/catalog.json`。
+1. **摘要锁定与安全校验**：下载提交的 `.agt` 文件并逐字节比对 `expected_sha256`，使用经 SHA-256 校验的 `agt 1.0` 二进制运行 `agt verify` 与 `agt inspect` 提取 `agent_id`、`version` 与 `source_namespace`。
+2. **中间代签 CA 与一次性叶子证书**：利用仅存于 `official-signing` 环境密钥中的受限**中间代签 CA（`CA:TRUE,pathlen:0`）**（顶级**官方根 CA 签名密钥始终离线保管**），为本次代签临时生成一次性 Ed25519 叶子密钥与证书（含 `SAN URI: urn:aegyce:publisher:<source_namespace>`、`digitalSignature` 与 `codeSigning` 扩展）。
+3. **带链代签、即刻销毁与离线验链**：运行 `agt sign --cert leaf.pem --key leaf.key --chain intermediate.pem` 完成代签，随即删除临时密钥文件，并立即执行 `agt verify --trust-dir ./trust` 校验完整信任链（`叶子证书 -> 中间代签 CA -> trust/publishers.pem` 及 `trust/revocations.pem`）。
+4. **发布产物、锁定目录并自动同步**：将签名后的 `.agt` 与 `.sha256` 发布至不可变 GitHub Release，将最终 `SHA-256` 合入 `main` 分支 `catalog.json`，随即自动触发 `.github/workflows/sync-catalog.yml` 同步至 `https://aegyce.com/marketplace/catalog.json`。
 
 用户随后可使用本仓库 [`trust/`](../trust/) 目录离线校验已认证的 `.agt` 文件：
 
@@ -82,11 +83,11 @@ agt verify --trust-dir trust/ my-agent-1.0.agt
 
 | 文件 | 作用 |
 | --- | --- |
-| `trust/publishers.pem` | Aegyce 官方发布者 CA 的 PEM 格式 X.509 根证书。 |
-| `trust/revocations.pem` | 各活动 CA 签发的 PEM 格式 X.509 v2 证书吊销列表（CRL）。 |
+| `trust/publishers.pem` | Aegyce 官方发布者顶级根 CA 的 PEM 格式 X.509 根证书（对应根密钥始终离线保管）。 |
+| `trust/revocations.pem` | 覆盖离线根 CA 与活动中间代签 CA 的 PEM 格式 X.509 v2 证书吊销列表（CRL）。 |
 | `trust/policy.json` | 官方认证发布者命名空间列表（`certified`）与已吊销公钥的 SPKI SHA-256 摘要列表（`revoked_keys`）。 |
 
-一旦发现异常智能体包或发布者签名密钥泄露，维护团队会立即通过 `trust/revocations.pem`（CRL）与 `trust/policy.json`（`revoked_keys`）发布吊销记录。Aegyce OS 与 `agt verify --trust-dir` 均会在离线校验阶段强制生效并拒绝加载受影响的包。
+一旦发现异常智能体包、合作方密钥或中间代签 CA 泄露，维护团队可立即通过离线根 CA 更新 `trust/revocations.pem`（CRL）并在 `trust/policy.json`（`revoked_keys`）发布吊销记录，无需更换顶级根证书。Aegyce OS 与 `agt verify --trust-dir` 均会在离线校验阶段强制生效并拒绝加载受影响的包。
 
 ## 可选进阶：本地签名联调或企业私有 CA
 
