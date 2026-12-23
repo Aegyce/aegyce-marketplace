@@ -10,8 +10,8 @@ The machine-readable catalog is maintained in [`catalog.json`](catalog.json) (`s
 
 | Agent ID | Display Name | Kind | Version | Python | Distribution | Summary |
 | --- | --- | --- | --- | --- | --- | --- |
-| `aesy` | Aesy | `general` | `1.0` | `3.12` | [GitHub Release `v1.0`](https://github.com/Aegyce/agent-aesy/releases/tag/v1.0) (`aesy-1.0.agt`) | Built-in general-purpose Aegyce agent for structured analysis, Gongwen drafting, read-only system inspection, web research, workspace coding, and Python execution. |
-| `aeco` | Aeco | `collaboration` | `1.0` | `3.12` | Bundled in Aegyce OS `1.0` | Built-in collaboration agent for multi-agent orchestration, task decomposition, cross-instance peer coordination, and result synthesis. |
+| `aesy` | Aesy | `general` | `1.0` | `3.12` | [GitHub Release `v1.0`](https://github.com/Aegyce/agent-aesy/releases/tag/v1.0) (`aesy-1.0.agt`) | Built-in general-purpose agent for local single-host (non-cross-system) workflows, handling general analysis, Gongwen drafting, read-only system inspection, web research, workspace coding, and Python execution. |
+| `aeco` | Aeco | `collaboration` | `1.0` | `3.12` | Bundled in Aegyce OS `1.0` | Built-in general-purpose agent on the local host for cross-system workflows, handling unmatched cross-host peer collaboration and protocol handoffs. |
 | `app-compat` | AppCompat | `domain` | `1.0` | `3.12` | Bundled in Aegyce OS `1.0` | Diagnose missing libraries, interpreters, and runtime dependencies, and adapt applications to run cleanly on the current Aegyce OS system. |
 | `codecraft` | CodeCraft | `domain` | `1.0` | `3.12` | Bundled in Aegyce OS `1.0` | Develop, test, and review software inside the assigned workspace, from repository mapping to targeted edits and verification. |
 | `doccraft` | DocCraft | `domain` | `1.0` | `3.12` | Bundled in Aegyce OS `1.0` | Draft, structure, and audit technical documents, GB/T 9704—2012 official documents, and delivery reports in the workspace. |

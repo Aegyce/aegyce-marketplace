@@ -28,8 +28,8 @@
       "sha256": "a3208f2e6ec3b615350cbbfb8079991bbad85be703f52577206c405a6652be40",
       "license": "CC-BY-NC-4.0",
       "summary": {
-        "en": "Built-in general-purpose Aegyce agent for structured analysis, Gongwen drafting, read-only system inspection, web research, workspace coding, and Python execution.",
-        "zh-CN": "Aegyce 内置通用 Agent，承担结构化分析、公文起草、只读系统核查、网页检索、工作区编程与 Python 执行等任务。"
+        "en": "Built-in general-purpose agent for local single-host (non-cross-system) workflows, handling general analysis, Gongwen drafting, read-only system inspection, web research, workspace coding, and Python execution.",
+        "zh-CN": "本机非跨系统场景下的内置通用 Agent，承接未匹配领域专家的本机日常分析、公文起草、只读系统核查、网页检索、工作区编程与 Python 执行等任务。"
       }
     },
     {
@@ -43,8 +43,8 @@
       "distribution": "os-builtin",
       "license": "CC-BY-NC-4.0",
       "summary": {
-        "en": "Built-in collaboration agent for multi-agent orchestration, task decomposition, cross-instance peer coordination, and result synthesis.",
-        "zh-CN": "Aegyce 内置协作 Agent，负责多 Agent 编排、任务拆解、跨主机对等协同与结果汇总。"
+        "en": "Built-in general-purpose agent on the local host for cross-system workflows, handling unmatched cross-host peer collaboration and protocol handoffs.",
+        "zh-CN": "跨系统场景下在本机使用的内置通用 Agent，承接未匹配领域专家的跨主机对等协作与协议转交。"
       }
     },
     {
