@@ -135,6 +135,55 @@ class CatalogValidationTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "release_tag"):
                         vc.validate_catalog(repo)
 
+    def test_accepts_optional_valid_source_repository(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = copy_repo(Path(tmp))
+            data = json.loads((repo / "catalog.json").read_text(encoding="utf-8"))
+            # Co-signed github-release agent with third-party source_repository
+            data["agents"][0]["repository"] = vc.MARKETPLACE_REPO_URL
+            data["agents"][0]["source_repository"] = "https://github.com/acme/agent-aesy"
+            data["agents"][0]["release_tag"] = "cert-aesy-v1.0"
+            # Also valid on an os-builtin agent entry
+            data["agents"][1]["source_repository"] = "https://github.com/Aegyce/agent-aeco"
+            (repo / "catalog.json").write_text(json.dumps(data), encoding="utf-8")
+
+            catalog = vc.validate_catalog(repo)
+            self.assertEqual(catalog["agents"][0]["source_repository"], "https://github.com/acme/agent-aesy")
+            self.assertEqual(catalog["agents"][1]["source_repository"], "https://github.com/Aegyce/agent-aeco")
+
+    def test_rejects_invalid_source_repository(self):
+        invalid_values = [
+            "",
+            123,
+            True,
+            ["https://github.com/acme/repo"],
+            {"url": "https://github.com/acme/repo"},
+            "http://github.com/acme/repo",
+            "https://gitlab.com/acme/repo",
+            "https://user:pass@github.com/acme/repo",
+            "https://token@github.com/acme/repo",
+            "https://github.com/acme/..",
+            "https://github.com/../repo",
+            "https://github.com/acme/.",
+            "https://github.com/acme/repo/",
+            "https://github.com/acme/repo/releases",
+            "https://github.com/acme/repo?tab=readme",
+            "https://github.com/acme/repo#top",
+            "https://github.com/acme/repo\n",
+            "https://github.com/acme",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = copy_repo(Path(tmp))
+            base = json.loads((repo / "catalog.json").read_text(encoding="utf-8"))
+            for idx in (0, 1):  # both github-release and os-builtin entries
+                for bad_val in invalid_values:
+                    data = json.loads(json.dumps(base))
+                    data["agents"][idx]["source_repository"] = bad_val
+                    (repo / "catalog.json").write_text(json.dumps(data), encoding="utf-8")
+                    with self.subTest(agent_index=idx, source_repository=bad_val):
+                        with self.assertRaisesRegex(ValueError, "source_repository"):
+                            vc.validate_catalog(repo)
+
     def test_rejects_cert_tag_for_non_marketplace_repository(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = copy_repo(Path(tmp))

@@ -42,7 +42,15 @@ REQUIRED_CANDIDATE_KEYS = {
     "license",
     "summary",
 }
-ALLOWED_CANDIDATE_KEYS = REQUIRED_CANDIDATE_KEYS | {"agent_source_id"}
+ALLOWED_CANDIDATE_KEYS = REQUIRED_CANDIDATE_KEYS | {"agent_source_id", "source_repository"}
+
+
+def _is_valid_github_repo_url(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and bool(GITHUB_REPO_RE.fullmatch(value))
+        and all(segment not in (".", "..") for segment in value.split("/"))
+    )
 
 
 def _read_json(path: Path) -> dict:
@@ -199,8 +207,12 @@ def extract_pr_candidate(base_catalog: dict, pr_catalog: dict, changed_files: li
         raise ValueError(f"{agent_id}: certification PR distribution must be 'github-release', got {distribution!r}")
 
     repository = entry.get("repository")
-    if not isinstance(repository, str) or not GITHUB_REPO_RE.fullmatch(repository) or ".." in repository.split("/"):
+    if not _is_valid_github_repo_url(repository):
         raise ValueError(f"{agent_id}: invalid GitHub HTTPS repository URL {repository!r}")
+
+    entry_source_repo = entry.get("source_repository")
+    if entry_source_repo is not None and not _is_valid_github_repo_url(entry_source_repo):
+        raise ValueError(f"{agent_id}: invalid GitHub HTTPS source_repository URL {entry_source_repo!r}")
 
     release_tag = entry.get("release_tag")
     if repository == MARKETPLACE_REPO_URL:
@@ -255,7 +267,7 @@ def extract_pr_candidate(base_catalog: dict, pr_catalog: dict, changed_files: li
             "en": summary_en,
             "zh-CN": summary_zh,
         },
-        "source_repository": repository,
+        "source_repository": entry_source_repo if entry_source_repo is not None else repository,
         "source_release_tag": release_tag,
         "asset_name": asset_name,
         "asset_url": asset_url,
@@ -480,12 +492,16 @@ def apply_signed_entry(
     signed_sha256: str,
     agent_source_id: str,
 ) -> dict:
-    if not isinstance(repository, str) or not GITHUB_REPO_RE.fullmatch(repository):
+    if not _is_valid_github_repo_url(repository):
         raise ValueError(f"Invalid target repository URL: {repository!r}")
     if not isinstance(signed_sha256, str) or not HEX_SHA256_RE.fullmatch(signed_sha256):
         raise ValueError(f"Invalid signed_sha256: {signed_sha256!r}")
     if not isinstance(agent_source_id, str) or not HEX_SHA256_RE.fullmatch(agent_source_id):
         raise ValueError(f"Invalid agent_source_id: {agent_source_id!r}")
+
+    source_repo = candidate.get("source_repository")
+    if source_repo is not None and not _is_valid_github_repo_url(source_repo):
+        raise ValueError(f"Invalid source_repository URL: {source_repo!r}")
 
     agent_id = candidate.get("agent_id")
     version = candidate.get("version")
@@ -546,7 +562,7 @@ def apply_signed_entry(
     if not isinstance(agents, list):
         raise ValueError("catalog.json must contain an agents list")
 
-    signed_entry = {
+    signed_entry: dict[str, object] = {
         "agent_id": agent_id,
         "display_name": display_name,
         "kind": kind,
@@ -557,15 +573,21 @@ def apply_signed_entry(
         "python_version": python_version,
         "distribution": "github-release",
         "repository": repository,
-        "release_tag": release_tag,
-        "asset_name": asset_name,
-        "sha256": signed_sha256,
-        "license": license_id,
-        "summary": {
-            "en": summary_en,
-            "zh-CN": summary_zh,
-        },
     }
+    if source_repo is not None and source_repo != repository:
+        signed_entry["source_repository"] = source_repo
+    signed_entry.update(
+        {
+            "release_tag": release_tag,
+            "asset_name": asset_name,
+            "sha256": signed_sha256,
+            "license": license_id,
+            "summary": {
+                "en": summary_en,
+                "zh-CN": summary_zh,
+            },
+        }
+    )
 
     action = "added"
     for idx, existing in enumerate(agents):
@@ -579,7 +601,7 @@ def apply_signed_entry(
     catalog["agents"] = agents
     catalog_path.write_text(json.dumps(catalog, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
-    return {
+    summary_result = {
         "agent_id": agent_id,
         "version": version,
         "publisher_namespace": namespace,
@@ -591,6 +613,9 @@ def apply_signed_entry(
         "sha256": signed_sha256,
         "agent_source_id": agent_source_id,
     }
+    if "source_repository" in signed_entry:
+        summary_result["source_repository"] = signed_entry["source_repository"]
+    return summary_result
 
 
 def _load_changed_files(raw: str) -> list[str]:

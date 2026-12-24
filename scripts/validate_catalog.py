@@ -39,6 +39,14 @@ def relative_path(value: str) -> PurePosixPath:
     return path
 
 
+def _is_valid_github_repo_url(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and bool(GITHUB_REPO_RE.fullmatch(value))
+        and all(segment not in (".", "..") for segment in value.split("/"))
+    )
+
+
 def shebang_interpreter(line: bytes) -> str | None:
     fields = line[2:].decode("utf-8", "surrogateescape").split(None, 1)
     if not fields:
@@ -204,9 +212,12 @@ def validate_catalog(root: Path, *, allow_pending_namespace: bool = False) -> di
         distribution = entry.get("distribution")
         if distribution not in VALID_DISTRIBUTIONS:
             raise ValueError(f"{agent_id}: invalid distribution {distribution!r}")
+        source_repo = entry.get("source_repository")
+        if source_repo is not None and not _is_valid_github_repo_url(source_repo):
+            raise ValueError(f"{agent_id}: invalid GitHub source_repository URL {source_repo!r}")
         if distribution == "github-release":
             repo = entry.get("repository")
-            if not isinstance(repo, str) or not GITHUB_REPO_RE.fullmatch(repo):
+            if not _is_valid_github_repo_url(repo):
                 raise ValueError(f"{agent_id}: invalid GitHub repository URL {repo!r}")
             tag = entry.get("release_tag")
             expected_tags = (

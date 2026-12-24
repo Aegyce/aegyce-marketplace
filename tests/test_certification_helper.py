@@ -193,6 +193,11 @@ class ExtractPrCandidateTests(unittest.TestCase):
             ("bad-license", {"license": "MIT"}, "CC-BY-NC-4.0"),
             ("missing-zh", {"summary": {"en": "Only English"}}, "summary"),
             ("xss-summary", {"summary": {"en": "<script>alert(1)</script>", "zh-CN": "ok"}}, "script"),
+            ("bad-source-repo-host", {"source_repository": "https://evil.example/acme/agent"}, "source_repository"),
+            ("bad-source-repo-creds", {"source_repository": "https://user:pass@github.com/acme/agent"}, "source_repository"),
+            ("bad-source-repo-dotdot", {"source_repository": "https://github.com/acme/.."}, "source_repository"),
+            ("bad-source-repo-type", {"source_repository": 42}, "source_repository"),
+            ("bad-source-repo-empty", {"source_repository": ""}, "source_repository"),
             ("extra-key", {"extra_injected": "nope"}, "unexpected fields"),
         ]
         for label, patch, rx in bad_cases:
@@ -201,6 +206,21 @@ class ExtractPrCandidateTests(unittest.TestCase):
                 pr_catalog["agents"].append(make_new_entry(**patch))
                 with self.assertRaisesRegex(ValueError, rx):
                     ch.extract_pr_candidate(self.base_catalog, pr_catalog, ["catalog.json"])
+
+    def test_extracts_optional_valid_source_repository(self):
+        pr_catalog = copy.deepcopy(self.base_catalog)
+        pr_catalog["agents"].append(
+            make_new_entry(
+                repository="https://github.com/acme/agent-lint-releases",
+                source_repository="https://github.com/acme/agent-lint",
+            )
+        )
+        cand = ch.extract_pr_candidate(self.base_catalog, pr_catalog, ["catalog.json"])
+        self.assertEqual(cand["source_repository"], "https://github.com/acme/agent-lint")
+        self.assertEqual(
+            cand["asset_url"],
+            "https://github.com/acme/agent-lint-releases/releases/download/v1.0/acme-lint-1.0.agt",
+        )
 
     def test_cli_extract_supports_inline_json_and_at_file(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -383,6 +403,10 @@ class ApplySignedEntryEndToEndTests(unittest.TestCase):
             self.assertIn("acme-lint", ids)
             added = [a for a in validated["agents"] if a["agent_id"] == "acme-lint"][0]
             self.assertEqual(added["repository"], ch.MARKETPLACE_REPO_URL)
+            self.assertEqual(added["source_repository"], "https://github.com/acme/agent-lint")
+            keys = list(added.keys())
+            self.assertEqual(keys.index("source_repository"), keys.index("repository") + 1)
+            self.assertEqual(result["source_repository"], "https://github.com/acme/agent-lint")
             self.assertEqual(added["release_tag"], "cert-acme-lint-v1.0")
             self.assertEqual(added["sha256"], SAMPLE_SIGNED_SHA)
             self.assertEqual(added["agent_source_id"], SAMPLE_SOURCE_ID)
@@ -390,6 +414,37 @@ class ApplySignedEntryEndToEndTests(unittest.TestCase):
 
             policy = json.loads((repo / "trust/policy.json").read_text(encoding="utf-8"))
             self.assertIn("acme", policy["certified"])
+
+            # A subsequent v1.1 PR updating the co-signed agent while keeping source_repository also succeeds.
+            pr_v11 = copy.deepcopy(validated)
+            for agent in pr_v11["agents"]:
+                if agent["agent_id"] == "acme-lint":
+                    agent["version"] = "1.1"
+                    agent["repository"] = "https://github.com/acme/agent-lint"
+                    agent["release_tag"] = "v1.1"
+                    agent["asset_name"] = "acme-lint-1.1.agt"
+                    agent["sha256"] = SAMPLE_SHA
+            cand_v11 = ch.extract_pr_candidate(validated, pr_v11, ["catalog.json"])
+            self.assertEqual(cand_v11["change_type"], "updated")
+            self.assertEqual(cand_v11["source_repository"], "https://github.com/acme/agent-lint")
+
+            res_v11 = ch.apply_signed_entry(
+                repo / "catalog.json",
+                repo / "trust/policy.json",
+                cand_v11,
+                repository=ch.MARKETPLACE_REPO_URL,
+                release_tag="cert-acme-lint-v1.1",
+                asset_name="acme-lint-1.1.agt",
+                signed_sha256=SAMPLE_SIGNED_SHA,
+                agent_source_id=SAMPLE_SOURCE_ID,
+            )
+            self.assertEqual(res_v11["action"], "updated")
+            self.assertFalse(res_v11["policy_updated"])
+            validated_v11 = vc.validate_catalog(repo)
+            updated = [a for a in validated_v11["agents"] if a["agent_id"] == "acme-lint"][0]
+            self.assertEqual(updated["repository"], ch.MARKETPLACE_REPO_URL)
+            self.assertEqual(updated["source_repository"], "https://github.com/acme/agent-lint")
+            self.assertEqual(updated["release_tag"], "cert-acme-lint-v1.1")
 
     def test_apply_updated_agent_existing_namespace_preserves_policy(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -420,8 +475,69 @@ class ApplySignedEntryEndToEndTests(unittest.TestCase):
             validated = vc.validate_catalog(repo)
             self.assertEqual(validated["agents"][0]["agent_id"], "aesy")
             self.assertEqual(validated["agents"][0]["version"], "1.1")
+            self.assertEqual(validated["agents"][0]["repository"], ch.MARKETPLACE_REPO_URL)
+            self.assertEqual(validated["agents"][0]["source_repository"], "https://github.com/Aegyce/agent-aesy")
+            keys = list(validated["agents"][0].keys())
+            self.assertEqual(keys.index("source_repository"), keys.index("repository") + 1)
             self.assertEqual(validated["agents"][0]["release_tag"], "cert-aesy-v1.1")
             self.assertEqual(validated["agents"][0]["sha256"], SAMPLE_SIGNED_SHA)
+
+    def test_apply_omits_same_or_missing_source_repository_and_rejects_invalid(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = copy_repo(Path(tmp))
+            base_catalog = json.loads((repo / "catalog.json").read_text(encoding="utf-8"))
+            pr_catalog = copy.deepcopy(base_catalog)
+            pr_catalog["agents"].append(make_new_entry())
+            candidate = ch.extract_pr_candidate(base_catalog, pr_catalog, ["catalog.json"])
+
+            # When target repository equals source_repository, do not duplicate source_repository.
+            result_same = ch.apply_signed_entry(
+                repo / "catalog.json",
+                repo / "trust/policy.json",
+                candidate,
+                repository="https://github.com/acme/agent-lint",
+                release_tag="v1.0",
+                asset_name="acme-lint-1.0.agt",
+                signed_sha256=SAMPLE_SIGNED_SHA,
+                agent_source_id=SAMPLE_SOURCE_ID,
+            )
+            self.assertNotIn("source_repository", result_same)
+            validated = vc.validate_catalog(repo)
+            entry = [a for a in validated["agents"] if a["agent_id"] == "acme-lint"][0]
+            self.assertNotIn("source_repository", entry)
+
+            # When candidate omits source_repository, signed entry omits it cleanly too.
+            no_src_cand = copy.deepcopy(candidate)
+            no_src_cand.pop("source_repository", None)
+            result_missing = ch.apply_signed_entry(
+                repo / "catalog.json",
+                repo / "trust/policy.json",
+                no_src_cand,
+                repository=ch.MARKETPLACE_REPO_URL,
+                release_tag="cert-acme-lint-v1.0",
+                asset_name="acme-lint-1.0.agt",
+                signed_sha256=SAMPLE_SIGNED_SHA,
+                agent_source_id=SAMPLE_SOURCE_ID,
+            )
+            self.assertNotIn("source_repository", result_missing)
+            validated_missing = vc.validate_catalog(repo)
+            entry_missing = [a for a in validated_missing["agents"] if a["agent_id"] == "acme-lint"][0]
+            self.assertNotIn("source_repository", entry_missing)
+
+            # Invalid source_repository in candidate is rejected.
+            bad_cand = copy.deepcopy(candidate)
+            bad_cand["source_repository"] = "https://evil.example/acme/agent-lint"
+            with self.assertRaisesRegex(ValueError, "source_repository"):
+                ch.apply_signed_entry(
+                    repo / "catalog.json",
+                    repo / "trust/policy.json",
+                    bad_cand,
+                    repository=ch.MARKETPLACE_REPO_URL,
+                    release_tag="cert-acme-lint-v1.0",
+                    asset_name="acme-lint-1.0.agt",
+                    signed_sha256=SAMPLE_SIGNED_SHA,
+                    agent_source_id=SAMPLE_SOURCE_ID,
+                )
 
     def test_validate_manual_inputs(self):
         ok = ch.validate_manual_inputs("https://github.com/acme/repo/releases/download/v1.0/a-1.0.agt", SAMPLE_SHA, "cert-a-v1.0")
