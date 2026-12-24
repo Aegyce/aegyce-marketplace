@@ -60,7 +60,7 @@ jobs:
 
     steps:
       - name: Check out trusted main branch
-        uses: actions/checkout@d23441a48e516b6c34aea4fa1551a30e30af803 # v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: ${{ github.repository }}
           ref: main
@@ -310,7 +310,7 @@ jobs:
 
       - name: Check out latest trusted main branch
         if: steps.preflight.outputs.ready == 'true'
-        uses: actions/checkout@d23441a48e516b6c34aea4fa1551a30e30af803 # v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: ${{ github.repository }}
           ref: main

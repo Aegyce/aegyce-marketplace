@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -190,6 +191,22 @@ class CatalogValidationTests(unittest.TestCase):
         )
         self.assertEqual(res_pending.returncode, 0, res_pending.stderr)
         self.assertIn("PR pending-namespace mode", res_pending.stdout)
+
+    def test_workflows_pin_full_40_hex_action_shas(self):
+        wf_dir = ROOT / ".github/workflows"
+        uses_re = re.compile(r"^\s*-?\s*uses:\s*([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@([^\s#]+)", re.MULTILINE)
+        hex40_re = re.compile(r"^[0-9a-f]{40}$")
+        found = 0
+        for wf_path in sorted(wf_dir.glob("*.yml")):
+            text = wf_path.read_text(encoding="utf-8")
+            for action, ref in uses_re.findall(text):
+                found += 1
+                self.assertRegex(
+                    ref,
+                    hex40_re,
+                    f"{wf_path.name}: {action}@{ref} must pin a full 40-char lowercase hex commit SHA",
+                )
+        self.assertGreaterEqual(found, 4)
 
 
 if __name__ == "__main__":
