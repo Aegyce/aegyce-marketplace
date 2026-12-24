@@ -17,18 +17,32 @@
 | `doccraft` | DocCraft | `domain` | `1.0` | `3.12` | [GitHub Release `v1.0`](https://github.com/Aegyce/agent-doccraft/releases/tag/v1.0)（`doccraft-1.0.agt`） | 在工作区内起草、审校与整理技术文档、GB/T 9704—2012 公文及交付报告。 |
 | `sysops` | SysOps | `domain` | `1.0` | `3.12` | [GitHub Release `v1.0`](https://github.com/Aegyce/agent-sysops/releases/tag/v1.0)（`sysops-1.0.agt`） | 分析系统健康指标、预测容量趋势、定位运行故障，并执行有边界且支持版本回滚的检查点修复。 |
 
-## 在 Aegyce OS 中验证与安装
+## 安装与校验
 
-1. 从对应 Agent 仓库的 GitHub Releases 下载已签名的 `.agt` 交付包及 `.sha256` 校验文件（例如 [`Aegyce/agent-aesy` Releases](https://github.com/Aegyce/agent-aesy/releases)）。
-2. 使用独立的 [`agt`](https://github.com/Aegyce/agt) 命令行工具（`1.0`），对照本仓库 [`trust/`](trust/) 中的公开信任目录校验完整性与签名：
+使用独立的 [`agt`](https://github.com/Aegyce/agt) 命令行工具（`1.0`）可直接检索、安装与管理官方认证智能体：
+
+```bash
+agt search
+agt install aesy
+agt list
+agt remove aesy
+```
+
+- **在 Aegyce OS 中**：`agt install <agent_id>` 会自动联动 `aegyce agent install`（复用系统内置信任根、吊销列表及必要时的本机管理员 PAM 复验确认），也可在终端通过 `/agents` 统一管理。
+- **在独立 Linux / macOS 中**：`agt install <agent_id>` 从 `catalog.json` 获取对应 Release，对照内置官方根证书与吊销列表校验 SHA-256 摘要和数字签名后，将已验证的智能体安装至本机目录。
+
+### 离线校验与手动解包
+
+如需在离线环境核验或手动审查，可从对应 Agent 仓库的 GitHub Releases 下载已签名的 `.agt` 包与 `.sha256` 校验文件（例如 [`Aegyce/agent-aesy` Releases](https://github.com/Aegyce/agent-aesy/releases)），对照 [`trust/`](trust/) 公开信任目录执行校验与解包：
 
 ```bash
 sha256sum -c aesy-1.0.agt.sha256
-agt inspect aesy-1.0.agt
 agt verify --trust-dir trust/ aesy-1.0.agt
+agt inspect aesy-1.0.agt
+agt unpack aesy-1.0.agt --output ./aesy-bundle
 ```
 
-3. 在 Aegyce OS 中通过 `/agents` 导入和管理 Agent。官方认证包会离线对照内置官方根证书自动完成校验；社区或自签包会明确标注为未认证，须本机管理员通过 PAM 复验确认后才可导入。
+官方认证包会离线对照内置官方根证书自动完成校验；社区或自签包会明确标注为未认证，在 Aegyce OS 中须本机管理员通过 PAM 复验确认后才可导入。
 
 ## 提交智能体申请官方认证
 
@@ -46,7 +60,7 @@ agt verify --trust-dir trust/ aesy-1.0.agt
 
 ## 使用文档与跨工具复用
 
-- [`agt` 命令行工具与库](https://github.com/Aegyce/agt)：独立纯 Rust 工具链（`1.0`），支持初始化、打包、签名、校验、查看与解包 `.agt` 文件。
+- [`agt` 命令行工具与库](https://github.com/Aegyce/agt)：独立纯 Rust 工具链（`1.0`），支持安装、检索、列举、移除、初始化、打包、签名、校验、查看与解包 `.agt` 文件。
 - [智能体认证与官方代签流程](docs/certification-workflow.zh-CN.md)：零证书提交 PR、三级信任体系、官方 CA 代签、吊销列表机制以及可选本地/企业私有 CA 签名命令。
 - [`.agt` 智能体包格式与校验说明](docs/agt-format.zh-CN.md)：可复现 ZIP 目录结构、`META-INF/descriptor.pb`、清单与数字签名校验，以及 Aegyce OS 导入流程。
 - [在其他 AI 工具中使用 `.agt` 智能体包](docs/using-agt-with-other-ai-tools.zh-CN.md)：解包 `.agt` 归档并在 Aegyce OS 之外复用规则、Skill、知识库、记忆结构、MCP 配置与 Python `3.12` 工具的通用实践指南。

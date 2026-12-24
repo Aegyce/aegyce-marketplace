@@ -79,7 +79,7 @@ jobs:
           INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
           AGT_VERSION_TAG: v1.0
           AGT_TARBALL: agt-linux-x86_64-1.0.tar.gz
-          AGT_PINNED_SHA256: db6d8086981f8936d10af12c21884935bdbccf4770c2166be95e96a3e73778e2
+          AGT_PINNED_SHA256: a5b9ff81fd29289d9462d85739cf592b7b9746967847bc1dd0d587a8936d6afb
         run: |
           set -euo pipefail
 
@@ -321,7 +321,7 @@ jobs:
         env:
           AGT_VERSION_TAG: v1.0
           AGT_TARBALL: agt-linux-x86_64-1.0.tar.gz
-          AGT_PINNED_SHA256: db6d8086981f8936d10af12c21884935bdbccf4770c2166be95e96a3e73778e2
+          AGT_PINNED_SHA256: a5b9ff81fd29289d9462d85739cf592b7b9746967847bc1dd0d587a8936d6afb
         run: |
           set -euo pipefail
           umask 077

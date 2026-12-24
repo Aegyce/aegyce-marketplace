@@ -4,23 +4,32 @@
 
 Because an **`.agt`** archive is a standard, self-contained ZIP package with plain-text TOML, Markdown, and Python files, you can also unpack and reuse its rules, skills, knowledge documents, memory schemas, MCP configurations, and tools inside other AI tools outside Aegyce OS. Exact integration paths depend on the formats and interfaces supported by your host AI tool.
 
-## 1. Verify Before Unpacking
+## 1. Install Directly with `agt` (Recommended)
 
-Always verify the downloaded `.agt` archive against the published checksum (and against [`../catalog.json`](../catalog.json)) before extracting or executing any files:
+With the standalone [`agt`](https://github.com/Aegyce/agt) `1.0` CLI, you can search, install, list, and remove certified `.agt` agents directly without manual downloads:
+
+```bash
+agt search
+agt install aesy
+agt list
+agt remove aesy
+```
+
+- **Standalone Linux / macOS**: `agt install <agent_id>` verifies the catalog SHA-256 digest and cryptographic signature against the built-in official root CA and CRL, then installs the verified bundle into your local directory for direct reuse.
+- **Aegyce OS**: `agt install <agent_id>` links automatically to `aegyce agent install`, reusing system trust roots and local administrator confirmation.
+
+## 2. Offline Verification & Manual Unpack
+
+For offline or manual workflows, verify the downloaded `.agt` archive against the published checksum (and against [`../catalog.json`](../catalog.json)) and [`../trust/`](../trust/), then unpack it into a clean directory:
 
 ```bash
 sha256sum -c aesy-1.0.agt.sha256
-```
-
-If the offline `agt` CLI is available on your host, you can also verify the cryptographic signature against [`../trust/`](../trust/):
-
-```bash
 agt verify --trust-dir trust/ aesy-1.0.agt
+agt inspect aesy-1.0.agt
+agt unpack aesy-1.0.agt --output ./aesy-1.0
 ```
 
-## 2. Unpack the `.agt` Archive
-
-Extract the `.agt` ZIP archive into a clean directory:
+If `agt` is not installed, you can also extract the standard ZIP archive after verifying `.sha256`:
 
 ```bash
 unzip aesy-1.0.agt -d ./aesy-1.0

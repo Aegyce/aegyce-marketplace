@@ -4,23 +4,32 @@
 
 由于 **`.agt`** 本质上是包含纯文本 TOML、Markdown 与 Python 脚本的自包含标准 ZIP 归档，使用者不仅可以在 Aegyce OS 中直接导入运行，也可以在 Aegyce OS 之外将其解包，把其中的规则、Skill、知识文档、记忆结构、MCP 配置与工具复用到其他 AI 工具中。具体接入方式取决于目标 AI 工具所支持的格式与接口。
 
-## 1. 解包前先校验完整性
+## 1. 使用 `agt` 一键安装（推荐）
 
-在解压或执行任何包内脚本之前，先对照随 Release 发布的 `.sha256` 文件（以及 [`../catalog.json`](../catalog.json) 中锁定的校验值）核验文件完整性：
+使用独立的 [`agt`](https://github.com/Aegyce/agt) `1.0` 命令行工具，可直接检索、安装、列举与移除官方认证 `.agt` 智能体，无需手动下载解压：
+
+```bash
+agt search
+agt install aesy
+agt list
+agt remove aesy
+```
+
+- **独立 Linux / macOS**：`agt install <agent_id>` 会按官方目录校验 SHA-256 摘要，并对照内置官方根证书与吊销列表验证数字签名，通过后安装至本机目录供其他 AI 工具直接复用。
+- **Aegyce OS**：`agt install <agent_id>` 自动联动 `aegyce agent install`，复用系统信任根与本机管理员确认机制。
+
+## 2. 离线校验与手动解包
+
+如需在离线环境手动操作，请先对照随 Release 发布的 `.sha256` 文件（以及 [`../catalog.json`](../catalog.json) 中锁定的校验值）与 [`../trust/`](../trust/) 公开信任目录核验完整性与签名，再解包至独立目录：
 
 ```bash
 sha256sum -c aesy-1.0.agt.sha256
-```
-
-如本机装有离线 `agt` 工具，还可对照 [`../trust/`](../trust/) 公开信任目录验证数字签名：
-
-```bash
 agt verify --trust-dir trust/ aesy-1.0.agt
+agt inspect aesy-1.0.agt
+agt unpack aesy-1.0.agt --output ./aesy-1.0
 ```
 
-## 2. 解压 `.agt` 归档
-
-将 `.agt` 文件按标准 ZIP 解压至独立目录：
+若本机未安装 `agt`，在确认 `.sha256` 校验通过后也可按标准 ZIP 解压：
 
 ```bash
 unzip aesy-1.0.agt -d ./aesy-1.0

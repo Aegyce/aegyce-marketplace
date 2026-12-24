@@ -17,18 +17,32 @@ The machine-readable catalog is maintained in [`catalog.json`](catalog.json) (`s
 | `doccraft` | DocCraft | `domain` | `1.0` | `3.12` | [GitHub Release `v1.0`](https://github.com/Aegyce/agent-doccraft/releases/tag/v1.0) (`doccraft-1.0.agt`) | Draft, structure, and audit technical documents, GB/T 9704—2012 official documents, and delivery reports in the workspace. |
 | `sysops` | SysOps | `domain` | `1.0` | `3.12` | [GitHub Release `v1.0`](https://github.com/Aegyce/agent-sysops/releases/tag/v1.0) (`sysops-1.0.agt`) | Analyze system health telemetry, forecast capacity trends, diagnose faults, and apply bounded, checkpointed remediation. |
 
-## Install & Verify in Aegyce OS
+## Install & Verify
 
-1. Download the signed `.agt` archive and `.sha256` checksum from the agent repository's GitHub Releases (for example, [`Aegyce/agent-aesy` Releases](https://github.com/Aegyce/agent-aesy/releases)).
-2. Verify archive integrity and publisher signature against the public trust directory in [`trust/`](trust/) using the standalone [`agt`](https://github.com/Aegyce/agt) CLI (`1.0`):
+Install certified agents directly with the standalone [`agt`](https://github.com/Aegyce/agt) CLI (`1.0`):
+
+```bash
+agt search
+agt install aesy
+agt list
+agt remove aesy
+```
+
+- **On Aegyce OS**: `agt install <agent_id>` links automatically to `aegyce agent install` (reusing system trust roots, CRL checks, and local administrator PAM confirmation when needed), and you can also manage installed agents in `/agents`.
+- **On standalone Linux / macOS**: `agt install <agent_id>` fetches the signed release listed in `catalog.json`, verifies the SHA-256 digest and publisher signature chain against the built-in official root CA and CRL, and installs the verified package into your local directory.
+
+### Offline Verification & Manual Unpack
+
+For air-gapped verification or manual inspection, download the `.agt` archive and `.sha256` checksum from GitHub Releases (for example, [`Aegyce/agent-aesy` Releases](https://github.com/Aegyce/agent-aesy/releases)) and verify against [`trust/`](trust/):
 
 ```bash
 sha256sum -c aesy-1.0.agt.sha256
-agt inspect aesy-1.0.agt
 agt verify --trust-dir trust/ aesy-1.0.agt
+agt inspect aesy-1.0.agt
+agt unpack aesy-1.0.agt --output ./aesy-bundle
 ```
 
-3. Import or manage the agent inside Aegyce OS via `/agents`. Official certified packages verify offline automatically against the built-in publisher root CA; unsigned or self-signed community packages are labeled **Uncertified** and require local administrator PAM confirmation.
+Official certified packages verify offline automatically against the built-in publisher root CA; unsigned or self-signed community packages are labeled **Uncertified** and require local administrator PAM confirmation in Aegyce OS.
 
 ## Submit an Agent for Official Certification
 
@@ -46,7 +60,7 @@ Read the complete [Agent Certification & Official Co-Signing Workflow](docs/cert
 
 ## Documentation & Cross-AI Usage
 
-- [`agt` CLI & Library](https://github.com/Aegyce/agt): Standalone Rust tool (`1.0`) for creating, packing, signing, verifying, inspecting, and unpacking `.agt` packages.
+- [`agt` CLI & Library](https://github.com/Aegyce/agt): Standalone Rust tool (`1.0`) for installing, searching, listing, removing, creating, packing, signing, verifying, inspecting, and unpacking `.agt` packages.
 - [Agent Certification & Official Co-Signing Workflow](docs/certification-workflow.md): Zero-certificate PR submission, three trust tiers, official CA co-signing, CRL revocation, and optional local/enterprise signing.
 - [`.agt` Package Format & Verification](docs/agt-format.md): Reproducible ZIP archive layout, `META-INF/descriptor.pb`, manifest/signature verification, and Aegyce OS import flow.
 - [Using `.agt` Packages with Other AI Tools](docs/using-agt-with-other-ai-tools.md): Practical guide for unpacking `.agt` bundles and reusing their rules, skills, knowledge, memory schema, MCP configs, and Python `3.12` tools outside Aegyce OS.
