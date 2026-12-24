@@ -1,9 +1,12 @@
 #!/usr/bin/env python3.12
 """Unit tests for the Aegyce Marketplace .agt catalog validator."""
 
+import contextlib
+import io
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -36,9 +39,10 @@ class CatalogValidationTests(unittest.TestCase):
         self.assertEqual(aesy["asset_name"], "aesy-1.0.agt")
 
     def test_validator_script_pins_python_minor(self):
-        first_line = (ROOT / "scripts/validate_catalog.py").read_bytes().split(b"\n", 1)[0]
-        self.assertTrue(first_line.startswith(b"#!"))
-        self.assertEqual(vc.shebang_interpreter(first_line), "python3.12")
+        for rel in ("scripts/validate_catalog.py", "scripts/certification_helper.py"):
+            first_line = (ROOT / rel).read_bytes().split(b"\n", 1)[0]
+            self.assertTrue(first_line.startswith(b"#!"), rel)
+            self.assertEqual(vc.shebang_interpreter(first_line), "python3.12", rel)
 
     def test_rejects_three_part_version(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -102,6 +106,90 @@ class CatalogValidationTests(unittest.TestCase):
             bad.write_text("#!/usr/bin/env python3\nprint('hi')\n", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "Python minor"):
                 vc.validate_catalog(repo)
+
+    def test_accepts_cert_tag_for_marketplace_repository(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = copy_repo(Path(tmp))
+            data = json.loads((repo / "catalog.json").read_text(encoding="utf-8"))
+            data["agents"][0]["repository"] = vc.MARKETPLACE_REPO_URL
+            data["agents"][0]["release_tag"] = "cert-aesy-v1.0"
+            (repo / "catalog.json").write_text(json.dumps(data), encoding="utf-8")
+            catalog = vc.validate_catalog(repo)
+            self.assertEqual(catalog["agents"][0]["release_tag"], "cert-aesy-v1.0")
+
+            data["agents"][0]["release_tag"] = "v1.0"
+            (repo / "catalog.json").write_text(json.dumps(data), encoding="utf-8")
+            catalog = vc.validate_catalog(repo)
+            self.assertEqual(catalog["agents"][0]["release_tag"], "v1.0")
+
+    def test_rejects_mismatched_cert_tag_on_marketplace_repository(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = copy_repo(Path(tmp))
+            data = json.loads((repo / "catalog.json").read_text(encoding="utf-8"))
+            data["agents"][0]["repository"] = vc.MARKETPLACE_REPO_URL
+            for bad_tag in ("cert-other-v1.0", "cert-aesy-v2.0", "v2.0"):
+                data["agents"][0]["release_tag"] = bad_tag
+                (repo / "catalog.json").write_text(json.dumps(data), encoding="utf-8")
+                with self.subTest(tag=bad_tag):
+                    with self.assertRaisesRegex(ValueError, "release_tag"):
+                        vc.validate_catalog(repo)
+
+    def test_rejects_cert_tag_for_non_marketplace_repository(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = copy_repo(Path(tmp))
+            data = json.loads((repo / "catalog.json").read_text(encoding="utf-8"))
+            data["agents"][0]["repository"] = "https://github.com/Aegyce/agent-aesy"
+            data["agents"][0]["release_tag"] = "cert-aesy-v1.0"
+            (repo / "catalog.json").write_text(json.dumps(data), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "release_tag must match v1.0"):
+                vc.validate_catalog(repo)
+
+    def test_pending_namespace_mode_allows_new_valid_namespace_and_logs_notice(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = copy_repo(Path(tmp))
+            data = json.loads((repo / "catalog.json").read_text(encoding="utf-8"))
+            data["agents"][0]["publisher_namespace"] = "acme-labs"
+            (repo / "catalog.json").write_text(json.dumps(data), encoding="utf-8")
+
+            with self.assertRaisesRegex(ValueError, "not in trust/policy.json"):
+                vc.validate_catalog(repo)
+
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                catalog = vc.validate_catalog(repo, allow_pending_namespace=True)
+            self.assertEqual(catalog["agents"][0]["publisher_namespace"], "acme-labs")
+            self.assertIn("Pending certification notice", buf.getvalue())
+            self.assertIn("acme-labs", buf.getvalue())
+
+    def test_pending_namespace_mode_rejects_system_and_invalid_namespace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = copy_repo(Path(tmp))
+            data = json.loads((repo / "catalog.json").read_text(encoding="utf-8"))
+            for bad_ns in ("system", "Bad_Org", "", "has space"):
+                data["agents"][0]["publisher_namespace"] = bad_ns
+                (repo / "catalog.json").write_text(json.dumps(data), encoding="utf-8")
+                with self.subTest(namespace=bad_ns):
+                    with self.assertRaisesRegex(ValueError, "invalid publisher_namespace"):
+                        vc.validate_catalog(repo, allow_pending_namespace=True)
+
+    def test_cli_flags_strict_and_pending(self):
+        res_strict = subprocess.run(
+            [sys.executable, str(ROOT / "scripts/validate_catalog.py")],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(res_strict.returncode, 0, res_strict.stderr)
+        self.assertIn("strict mode", res_strict.stdout)
+
+        res_pending = subprocess.run(
+            [sys.executable, str(ROOT / "scripts/validate_catalog.py"), "--allow-pending-namespace"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(res_pending.returncode, 0, res_pending.stderr)
+        self.assertIn("PR pending-namespace mode", res_pending.stdout)
 
 
 if __name__ == "__main__":

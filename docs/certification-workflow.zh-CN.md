@@ -10,7 +10,7 @@ Aegyce OS 与独立命令行工具 [`agt`](https://github.com/Aegyce/agt)（`1.0
 
 | 信任级别 | 签名与分发方式 | 在 Aegyce OS 中的准入表现 |
 | --- | --- | --- |
-| **L1 · 官方认证（Certified）** | 开发者无需自备证书，使用 `agt pack` 生成可复现的 `.agt` 文件与 `SHA-256` 摘要后向 `Aegyce/aegyce-marketplace` 提交 Pull Request；自动安全检查仅作前置预检，**最后一步始终须由维护者在 GitHub `official-signing` 受保护环境中明确点击 Approve 完成人工审批**（CI 通过绝不自动触发签名或发布）。审批通过后，`.github/workflows/certify-and-sign.yml` 使用受限**中间代签 CA（`CA:TRUE,pathlen:0`）**签发**一次性 Ed25519 叶子证书**（绑定 `SAN URI: urn:aegyce:publisher:<namespace>`）执行 `agt sign --chain` 并离线校验完整信任链，将最终 `SHA-256` 锁入 `catalog.json`（顶级根 CA 签名密钥始终离线保管）。经核验的长期认证伙伴也可在人工审批后，凭本地生成的 `publisher.csr` 获签限定命名空间的证书，伙伴签名密钥始终留在自家主机。 | 离线对照内置官方根证书（`trust/publishers.pem`）、吊销列表（`trust/revocations.pem`）与策略（`trust/policy.json`）完成数字签名校验，自动标注为**官方认证（Certified）**并准入。 |
+| **L1 · 官方认证（Certified）** | 开发者无需自备证书，使用 `agt pack` 生成可复现的 `.agt` 文件与 `SHA-256` 摘要后向 `Aegyce/aegyce-marketplace` 提交仅改动 `catalog.json` 单条目的 Pull Request；自动化检查在受信任 `main` 上下文运行并仅作前置预检（在 PR 留言绑定 `head` 提交摘要的审核清单），**最后一步始终须由维护者在 GitHub `official-signing` 受保护环境中明确点击 Approve and deploy 完成人工审批**（CI 通过绝不自动触发签名或发布）。审批通过后，`.github/workflows/certify-and-sign.yml` 先核验 PR 仍处于打开状态且提交未被篡改，再使用受限**中间代签 CA（`CA:TRUE,pathlen:0`）**签发**一次性 Ed25519 叶子证书**（绑定 `SAN URI: urn:aegyce:publisher:<namespace>`）执行 `agt sign --chain` 并离线校验完整信任链，发布不可变 Release（`cert-<agent_id>-v<version>`），自动更新 `catalog.json`（及新命名空间时的 `trust/policy.json`）并推送至 `main`、留言关闭原 PR，随即通过 `workflow_call` 立即同步至 `https://aegyce.com/marketplace/catalog.json`（顶级根 CA 签名密钥始终离线保管）。经核验的长期认证伙伴也可在人工审批后，凭本地生成的 `publisher.csr` 获签限定命名空间的证书，伙伴签名密钥始终留在自家主机。 | 离线对照内置官方根证书（`trust/publishers.pem`）、吊销列表（`trust/revocations.pem`）与策略（`trust/policy.json`）完成数字签名校验，自动标注为**官方认证（Certified）**并准入。 |
 | **L2 · 社区与开发者自签包（未认证）** | 未签名或开发者自建证书签名的 `.agt` 包，可用于本地调试和社区自由分享。**自签证书不会获得官方认证标识。** | 导入时明确标注为**未认证（Uncertified）**，须本机管理员通过 PAM 复验确认后才可安装。 |
 | **L3 · 企业私有 CA（可选）** | 企业使用内部 CA 为私有智能体签名。 | 仅在企业自家主机手动导入该内部根证书后生效，不影响公共市场认证状态。 |
 
@@ -42,33 +42,33 @@ sha256sum my-agent-1.0.agt > my-agent-1.0.agt.sha256
 
 ### 3. 向 `Aegyce/aegyce-marketplace` 提交 Pull Request
 
-Fork `Aegyce/aegyce-marketplace` 并在 [`catalog.json`](../catalog.json) 中补充智能体条目后提交 Pull Request，包含以下字段：
+Fork `Aegyce/aegyce-marketplace` 并提交**仅修改 [`catalog.json`](../catalog.json) 单条智能体记录**的 Pull Request，包含以下字段：
 
-- `agent_id`、`display_name`、`kind`（`general`、`collaboration` 或 `domain`）、两位版本号 `version`（`"1.0"`）、`format_version`（`"agt/1"`）、`python_version`（如 `"3.12"`）、中英双语 `summary`（`en` 与 `zh-CN`）、`license` 以及 `distribution: "github-release"`；
+- `agent_id`、`display_name`、`kind`（`general`、`collaboration` 或 `domain`）、两位版本号 `version`（`"1.0"`）、`format_version`（`"agt/1"`）、`publisher_namespace`（支持新命名空间，`system` 为保留名）、`python_version`（如 `"3.12"`）、中英双语 `summary`（`en` 与 `zh-CN`）、`license`（`"CC-BY-NC-4.0"`）以及 `distribution: "github-release"`；
 - 源码仓库地址 `repository`、发布标签 `release_tag`（`v1.0`）、资产文件名 `asset_name`（`my-agent-1.0.agt`）及该 `.agt` 文件的 `sha256` 摘要。
 
-推送分支前可在本地先运行目录校验脚本：
+推送分支前可在本地运行目录校验脚本（若 `publisher_namespace` 尚未列入 `trust/policy.json`，附加 `--allow-pending-namespace`）：
 
 ```bash
-python3.12 scripts/validate_catalog.py
+python3.12 scripts/validate_catalog.py --allow-pending-namespace
 ```
 
-### 4. 自动安全预检与最终人工审批
+### 4. 自动安全预检与一键人工审批
 
-> **不可绕过的最终关卡**：自动化 CI 检查（`agt verify` 安全规则检查与 `scripts/validate_catalog.py`）**仅用于前置预检**，CI 通过**绝不会自动触发**官方 CA 代签或上架发布。每条认证 Pull Request 在官方代签与合入 `catalog.json` 前，最后一步始终须经维护者明确**人工审批**通过。
+> **不可绕过的最终关卡**：自动化 CI 检查（`validate-catalog.yml` 与 `certify-and-sign.yml` 中无签名权限的 `prepare` 作业）**仅用于前置预检**，CI 通过**绝不会自动触发**官方 CA 代签或上架发布。每条认证 Pull Request 均会停在 GitHub 受保护环境 **`official-signing`**，须由维护者在审核后明确点击 **Review deployments -> Approve and deploy**。
 
-1. **归档安全预检（`agt verify`）**：检查可复现 ZIP 结构、`META-INF/descriptor.pb` 字节一致性、两位版本号（`X.Y`）、禁止预编译二进制文件（ELF/PE/Mach-O/字节码）、禁止夹带密钥或凭据、禁止 `.venv` 与隐藏目录、要求显式 `python3.<minor>` shebang 且外部链接仅限 HTTPS。
-2. **目录与仓库预检（`scripts/validate_catalog.py`）**：校验 `catalog.json` 结构、唯一 `agent_id`、`vX.Y` 标签匹配、64 位小写十六进制 `sha256`、信任根完整性、零符号链接与零敏感凭据泄露。
-3. **最终人工审批**：维护者对照提交的 `SHA-256` 人工复核 `[permissions]` 权限声明、脚本、钩子、MCP 配置与许可协议，并明确签批是否准予官方代签与上架。
+1. **目录与仓库预检（`validate-catalog.yml`）**：运行单元测试与 `scripts/validate_catalog.py --allow-pending-namespace`，校验 `catalog.json` 结构、唯一 `agent_id`、`vX.Y` 标签匹配、64 位小写十六进制 `sha256`、信任根完整性、零符号链接与零敏感凭据泄露。
+2. **受信任上下文归档预检（`certify-and-sign.yml` -> `prepare`）**：全程在受信任的 `main` 代码上下文运行（不检出 Fork PR 代码，且无权读取签名密钥），校验 PR 仅改 `catalog.json` 且仅新增或更新 1 条记录，下载提交的 `.agt` 并核验 `SHA-256`，调用固定摘要的 `agt 1.0` 运行 `agt verify` 与 `agt inspect`，比对包内元数据与 PR 条目完全一致后，在 PR 留言绑定 `head` 提交摘要的审核清单与 Actions 直达链接。
+3. **最终人工审批**：维护者对照留言清单与 PR 变更，人工复核 `[permissions]` 权限声明、脚本、钩子、MCP 配置与许可协议，确认无误后在 Actions 页面点击 **Review deployments -> `official-signing` -> Approve and deploy**。审批间隙若 PR 有新推送，先前预检自动失效，须重新复核。
 
-### 5. `official-signing` 官方 CA 代签、锁定摘要并同步官网
+### 5. `official-signing` 官方 CA 代签、推送主分支、关闭 PR 与同步官网
 
-仅在维护者完成人工复核并在 GitHub 受保护环境 **`official-signing`** 中明确点击 **Approve and deploy** 后，`.github/workflows/certify-and-sign.yml` 才会启动执行：
+仅在维护者完成人工复核并点击 **Approve and deploy** 后，`certify-and-sign` 作业才会继续执行：
 
-1. **摘要锁定与安全校验**：下载提交的 `.agt` 文件并逐字节比对 `expected_sha256`，使用经 SHA-256 校验的 `agt 1.0` 二进制运行 `agt verify` 与 `agt inspect` 提取 `agent_id`、`version` 与 `source_namespace`。
+1. **防篡改门禁与复核**：在触碰任何签名密钥之前，先经 GitHub API 复核 PR 仍为打开、非草稿状态且当前 `head` 提交与预检锁定的提交完全一致，否则立即留言中止；随后重新下载 `.agt`、逐字节复核 `expected_sha256`，并再次执行固定摘要 `agt 1.0` 校验与元数据比对。
 2. **中间代签 CA 与一次性叶子证书**：利用仅存于 `official-signing` 环境密钥中的受限**中间代签 CA（`CA:TRUE,pathlen:0`）**（顶级**官方根 CA 签名密钥始终离线保管**），为本次代签临时生成一次性 Ed25519 叶子密钥与证书（含 `SAN URI: urn:aegyce:publisher:<source_namespace>`、`digitalSignature` 与 `codeSigning` 扩展）。
-3. **带链代签、即刻销毁与离线验链**：运行 `agt sign --cert leaf.pem --key leaf.key --chain intermediate.pem` 完成代签，随即删除临时密钥文件，并立即执行 `agt verify --trust-dir ./trust` 校验完整信任链（`叶子证书 -> 中间代签 CA -> trust/publishers.pem` 及 `trust/revocations.pem`）。
-4. **发布产物、锁定目录并自动同步**：将签名后的 `.agt` 与 `.sha256` 发布至不可变 GitHub Release，将最终 `SHA-256` 合入 `main` 分支 `catalog.json`，随即自动触发 `.github/workflows/sync-catalog.yml` 同步至 `https://aegyce.com/marketplace/catalog.json`。
+3. **带链代签、即刻销毁与离线验链**：运行 `agt sign --cert leaf.pem --key leaf.key --chain intermediate.pem` 完成代签，随即删除临时密钥目录；将代签条目写入 `catalog.json`（若为新命名空间同步追加至 `trust/policy.json`），立即运行 `agt verify --trust-dir ./trust` 离线校验完整信任链（`叶子证书 -> 中间代签 CA -> trust/publishers.pem`、`trust/revocations.pem` 及 `certified_namespace = true`），并复跑严格模式 `scripts/validate_catalog.py` 与全部单元测试。
+4. **发布不可变 Release、推送主分支、关闭 PR 并立即同步官网**：将签名后的 `.agt` 与 `.sha256` 发布至不可变 GitHub Release（`cert-<agent_id>-v<version>`），自动提交并推送 `catalog.json`（及有变更时的 `trust/policy.json`）至 `main`，在原 PR 留言附 Release 链接、代签后 `SHA-256` 与主分支提交链接后自动关闭该 PR，随即通过 `workflow_call` 直接调用 `.github/workflows/sync-catalog.yml` 立即同步至 `https://aegyce.com/marketplace/catalog.json`（同时保留 `workflow_dispatch` 供维护者手动兜底）。
 
 用户随后可使用本仓库 [`trust/`](../trust/) 目录离线校验已认证的 `.agt` 文件：
 

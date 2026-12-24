@@ -1,6 +1,7 @@
 #!/usr/bin/env python3.12
 """Validate the Aegyce Marketplace .agt catalog, trust roots, and repository hygiene."""
 
+import argparse
 import json
 from pathlib import Path, PurePosixPath
 import re
@@ -8,6 +9,7 @@ import shlex
 import sys
 
 SCHEMA_VERSION = "aegyce-marketplace/1"
+MARKETPLACE_REPO_URL = "https://github.com/Aegyce/aegyce-marketplace"
 AGENT_ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 TWO_PART_VERSION_RE = re.compile(r"^\d+\.\d+$")
 PYTHON_MINOR_RE = re.compile(r"^3\.\d+$")
@@ -88,7 +90,11 @@ def validate_trust(root: Path, trust_cfg: dict) -> set[str]:
 
     policy = read_json(root / relative_path(trust_cfg["policy"]))
     certified = policy.get("certified")
-    if not isinstance(certified, list) or not certified or not all(isinstance(n, str) and AGENT_ID_RE.fullmatch(n) for n in certified):
+    if (
+        not isinstance(certified, list)
+        or not certified
+        or not all(isinstance(n, str) and AGENT_ID_RE.fullmatch(n) and n != "system" for n in certified)
+    ):
         raise ValueError("trust/policy.json must contain a non-empty certified publisher namespace list")
     if not isinstance(policy.get("revoked_keys"), list):
         raise ValueError("trust/policy.json must contain a revoked_keys list")
@@ -128,7 +134,7 @@ def validate_hygiene(root: Path) -> None:
             raise ValueError(f"Sensitive key or credential pattern found in {rel}")
 
 
-def validate_catalog(root: Path) -> dict:
+def validate_catalog(root: Path, *, allow_pending_namespace: bool = False) -> dict:
     catalog_path = root / "catalog.json"
     if not catalog_path.is_file():
         raise ValueError("Missing catalog.json")
@@ -172,8 +178,16 @@ def validate_catalog(root: Path) -> dict:
         if entry.get("format_version") != "agt/1":
             raise ValueError(f"{agent_id}: format_version must be 'agt/1'")
         namespace = entry.get("publisher_namespace")
+        if not isinstance(namespace, str) or not AGENT_ID_RE.fullmatch(namespace) or namespace == "system":
+            raise ValueError(f"{agent_id}: invalid publisher_namespace {namespace!r}")
         if namespace not in certified_namespaces:
-            raise ValueError(f"{agent_id}: publisher_namespace {namespace!r} is not in trust/policy.json certified list")
+            if allow_pending_namespace:
+                print(
+                    f"Pending certification notice: {agent_id}: publisher_namespace {namespace!r} "
+                    "is not yet in trust/policy.json certified list."
+                )
+            else:
+                raise ValueError(f"{agent_id}: publisher_namespace {namespace!r} is not in trust/policy.json certified list")
         py_ver = entry.get("python_version")
         if not isinstance(py_ver, str) or not PYTHON_MINOR_RE.fullmatch(py_ver):
             raise ValueError(f"{agent_id}: python_version must specify an explicit 3.x minor, got {py_ver!r}")
@@ -195,8 +209,14 @@ def validate_catalog(root: Path) -> dict:
             if not isinstance(repo, str) or not GITHUB_REPO_RE.fullmatch(repo):
                 raise ValueError(f"{agent_id}: invalid GitHub repository URL {repo!r}")
             tag = entry.get("release_tag")
-            if not isinstance(tag, str) or not RELEASE_TAG_RE.fullmatch(tag) or tag != f"v{version}":
-                raise ValueError(f"{agent_id}: release_tag must match v{version}, got {tag!r}")
+            expected_tags = (
+                (f"v{version}", f"cert-{agent_id}-v{version}")
+                if repo == MARKETPLACE_REPO_URL
+                else (f"v{version}",)
+            )
+            if not isinstance(tag, str) or tag not in expected_tags:
+                expected_desc = " or ".join(expected_tags)
+                raise ValueError(f"{agent_id}: release_tag must match {expected_desc}, got {tag!r}")
             asset = entry.get("asset_name")
             if not isinstance(asset, str) or not asset.endswith(".agt") or "/" in asset or "\\" in asset:
                 raise ValueError(f"{agent_id}: invalid .agt asset_name {asset!r}")
@@ -211,10 +231,20 @@ def validate_catalog(root: Path) -> dict:
     return catalog
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Validate the Aegyce Marketplace .agt catalog, trust roots, and repository hygiene."
+    )
+    parser.add_argument(
+        "--allow-pending-namespace",
+        action="store_true",
+        help="Allow valid non-system publisher namespaces not yet in trust/policy.json (PR pre-screening only).",
+    )
+    args = parser.parse_args(argv)
     root = Path(__file__).resolve().parents[1]
-    catalog = validate_catalog(root)
-    print(f"Validated {len(catalog['agents'])} official .agt agents and trust roots in {root.name}.")
+    catalog = validate_catalog(root, allow_pending_namespace=args.allow_pending_namespace)
+    mode = "PR pending-namespace" if args.allow_pending_namespace else "strict"
+    print(f"Validated {len(catalog['agents'])} official .agt agents and trust roots in {root.name} ({mode} mode).")
     return 0
 
 

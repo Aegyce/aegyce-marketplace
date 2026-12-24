@@ -1,11 +1,26 @@
 name: Certify and official co-sign .agt
 
-# Manual maintainer-triggered official co-signing pipeline.
-# Bound to the GitHub Protected Environment `official-signing`:
-# GitHub halts execution until a Required Reviewer explicitly clicks
-# "Approve and deploy", so automated PR checks can never trigger signing.
+# Secure 1-click GitHub approval closed loop for official .agt certification:
+# - Job 1 (`prepare`) runs on trusted `main` code (NEVER fork PR code) without any
+#   signing secrets, pre-screens the single-entry `catalog.json` PR diff and `.agt`
+#   archive, and posts a sticky checklist pinned to `pr_head_sha`.
+# - Job 2 (`certify-and-sign`) is bound to the GitHub Protected Environment
+#   `official-signing`: GitHub halts execution until a Required Reviewer explicitly
+#   clicks "Review deployments -> Approve and deploy". Upon approval, it enforces
+#   anti-TOCTOU head-SHA verification, co-signs via the scoped Intermediate Co-Signing
+#   CA + ephemeral Ed25519 leaf cert, verifies the full chain offline, publishes an
+#   immutable Release, updates `catalog.json` (+ `trust/policy.json` if new), pushes
+#   to `main`, posts the release summary, and closes the PR.
+# - Job 3 (`sync-website`) invokes `sync-catalog.yml` via `workflow_call` to sync
+#   `https://aegyce.com/marketplace/catalog.json` immediately.
+# - `workflow_dispatch` remains available as a manual maintainer fallback.
 
 on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "catalog.json"
   workflow_dispatch:
     inputs:
       asset_url:
@@ -25,53 +40,255 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: certify-and-sign
-  cancel-in-progress: false
-
 jobs:
+  prepare:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    outputs:
+      ready: ${{ steps.prepare.outputs.ready }}
+      mode: ${{ steps.prepare.outputs.mode }}
+      pr_number: ${{ steps.prepare.outputs.pr_number }}
+      pr_head_sha: ${{ steps.prepare.outputs.pr_head_sha }}
+      asset_url: ${{ steps.prepare.outputs.asset_url }}
+      expected_sha256: ${{ steps.prepare.outputs.expected_sha256 }}
+      release_tag: ${{ steps.prepare.outputs.release_tag }}
+      candidate_b64: ${{ steps.prepare.outputs.candidate_b64 }}
+
+    steps:
+      - name: Check out trusted main branch
+        uses: actions/checkout@d23441a48e516b6c34aea4fa1551a30e30af803 # v6
+        with:
+          repository: ${{ github.repository }}
+          ref: main
+
+      - name: Pre-screen PR candidate or validate manual dispatch inputs
+        id: prepare
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          INPUT_ASSET_URL: ${{ inputs.asset_url }}
+          INPUT_EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          AGT_VERSION_TAG: v1.0
+          AGT_TARBALL: agt-linux-x86_64-1.0.tar.gz
+          AGT_PINNED_SHA256: db6d8086981f8936d10af12c21884935bdbccf4770c2166be95e96a3e73778e2
+        run: |
+          set -euo pipefail
+
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
+            python3 scripts/certification_helper.py validate-manual-inputs \
+              --asset-url "${INPUT_ASSET_URL}" \
+              --expected-sha256 "${INPUT_EXPECTED_SHA256}" \
+              --release-tag "${INPUT_RELEASE_TAG}" >/dev/null
+            {
+              echo "mode=manual"
+              echo "pr_number="
+              echo "pr_head_sha="
+              echo "asset_url=${INPUT_ASSET_URL}"
+              echo "expected_sha256=${INPUT_EXPECTED_SHA256}"
+              echo "release_tag=${INPUT_RELEASE_TAG}"
+              echo "candidate_b64="
+              echo "ready=true"
+            } >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+
+          WORK="${RUNNER_TEMP}/prescreen-work"
+          mkdir -p "${WORK}/bin"
+          chmod 700 "${WORK}"
+
+          upsert_comment() {
+            local body_file="$1"
+            local comment_id
+            comment_id="$(
+              gh api --paginate "repos/${REPO}/issues/${PR_NUMBER}/comments" \
+                | jq -r -s '[.[][] | select(.user.login == "github-actions[bot]" and (.body | contains("<!-- aegyce-certify-prescreen -->"))) | .id] | last // empty'
+            )"
+            if [[ -n "${comment_id}" ]]; then
+              gh api -X PATCH "repos/${REPO}/issues/comments/${comment_id}" -F "body=@${body_file}" >/dev/null
+            else
+              gh api -X POST "repos/${REPO}/issues/${PR_NUMBER}/comments" -F "body=@${body_file}" >/dev/null
+            fi
+          }
+
+          fail_prescreen() {
+            local msg="$1"
+            printf '%s\n' "${msg}" > "${WORK}/error.txt"
+            python3 scripts/certification_helper.py render-prescreen-comment \
+              --pr-head-sha "${PR_HEAD_SHA}" \
+              --run-url "${RUN_URL}" \
+              --error-file "${WORK}/error.txt" \
+              --output "${WORK}/comment.md"
+            upsert_comment "${WORK}/comment.md" || true
+            echo "ready=false" >> "${GITHUB_OUTPUT}"
+            echo "::error::${msg}"
+            exit 1
+          }
+
+          if ! { gh api --paginate "repos/${REPO}/pulls/${PR_NUMBER}/files" \
+            | jq -s '[.[][].filename]'; } > "${WORK}/changed-files.json" 2> "${WORK}/err.log"; then
+            fail_prescreen "Failed to fetch changed files for PR #${PR_NUMBER}: $(cat "${WORK}/err.log")"
+          fi
+
+          if ! gh api -H "Accept: application/vnd.github.raw+json" \
+            "repos/${REPO}/contents/catalog.json?ref=${PR_HEAD_SHA}" > "${WORK}/pr-catalog.json" 2> "${WORK}/err.log"; then
+            fail_prescreen "Failed to fetch catalog.json at commit ${PR_HEAD_SHA}: $(cat "${WORK}/err.log")"
+          fi
+
+          if ! python3 scripts/certification_helper.py extract-pr-candidate \
+            --base-catalog catalog.json \
+            --pr-catalog "${WORK}/pr-catalog.json" \
+            --changed-files "@${WORK}/changed-files.json" > "${WORK}/candidate.json" 2> "${WORK}/err.log"; then
+            fail_prescreen "$(cat "${WORK}/err.log")"
+          fi
+
+          ASSET_URL="$(jq -r '.asset_url' "${WORK}/candidate.json")"
+          EXPECTED_SHA256="$(jq -r '.expected_sha256' "${WORK}/candidate.json")"
+          SUGGESTED_TAG="$(jq -r '.suggested_release_tag' "${WORK}/candidate.json")"
+
+          if gh release view "${SUGGESTED_TAG}" --repo "${REPO}" >/dev/null 2>&1; then
+            fail_prescreen "Release tag '${SUGGESTED_TAG}' already exists in ${REPO}. Bump the two-part X.Y version before submitting."
+          fi
+
+          BASE="https://github.com/Aegyce/agt/releases/download/${AGT_VERSION_TAG}"
+          curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 "${BASE}/${AGT_TARBALL}" -o "${WORK}/bin/${AGT_TARBALL}"
+          curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 "${BASE}/${AGT_TARBALL}.sha256" -o "${WORK}/bin/${AGT_TARBALL}.sha256"
+          (
+            cd "${WORK}/bin"
+            sha256sum -c "${AGT_TARBALL}.sha256"
+            printf '%s  %s\n' "${AGT_PINNED_SHA256}" "${AGT_TARBALL}" | sha256sum -c -
+            tar -xzf "${AGT_TARBALL}"
+          )
+          AGT_BIN="${WORK}/bin/agt-linux-x86_64-1.0/agt"
+          test -x "${AGT_BIN}"
+          ver="$("${AGT_BIN}" --version)"
+          [[ "${ver}" == "agt 1.0" ]] || { echo "::error::Unexpected agt version: ${ver}"; exit 1; }
+
+          if ! curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --max-filesize 35000000 \
+            "${ASSET_URL}" -o "${WORK}/submitted.agt" 2> "${WORK}/err.log"; then
+            fail_prescreen "Failed to download submitted .agt from ${ASSET_URL}: $(cat "${WORK}/err.log")"
+          fi
+
+          actual_sha256="$(sha256sum "${WORK}/submitted.agt" | awk '{print $1}')"
+          if [[ "${actual_sha256}" != "${EXPECTED_SHA256}" ]]; then
+            fail_prescreen "SHA-256 mismatch for ${ASSET_URL}: expected ${EXPECTED_SHA256}, actual ${actual_sha256}."
+          fi
+
+          if ! "${AGT_BIN}" verify "${WORK}/submitted.agt" --json > "${WORK}/verify-pre.json" 2> "${WORK}/err.log"; then
+            fail_prescreen "agt verify failed: $(cat "${WORK}/err.log")"
+          fi
+
+          if ! "${AGT_BIN}" inspect "${WORK}/submitted.agt" --json > "${WORK}/inspect.json" 2> "${WORK}/err.log"; then
+            fail_prescreen "agt inspect failed: $(cat "${WORK}/err.log")"
+          fi
+
+          if ! python3 scripts/certification_helper.py verify-archive-match \
+            --archive "${WORK}/submitted.agt" \
+            --inspect "${WORK}/inspect.json" \
+            --candidate "${WORK}/candidate.json" > "${WORK}/archive-meta.json" 2> "${WORK}/err.log"; then
+            fail_prescreen "$(cat "${WORK}/err.log")"
+          fi
+
+          python3 scripts/certification_helper.py render-prescreen-comment \
+            --pr-head-sha "${PR_HEAD_SHA}" \
+            --run-url "${RUN_URL}" \
+            --candidate "${WORK}/candidate.json" \
+            --inspect "${WORK}/inspect.json" \
+            --archive-meta "${WORK}/archive-meta.json" \
+            --trust-policy trust/policy.json \
+            --output "${WORK}/comment.md"
+          upsert_comment "${WORK}/comment.md"
+
+          CANDIDATE_B64="$(base64 -w 0 "${WORK}/candidate.json")"
+          {
+            echo "mode=pr"
+            echo "pr_number=${PR_NUMBER}"
+            echo "pr_head_sha=${PR_HEAD_SHA}"
+            echo "asset_url=${ASSET_URL}"
+            echo "expected_sha256=${EXPECTED_SHA256}"
+            echo "release_tag=${SUGGESTED_TAG}"
+            echo "candidate_b64=${CANDIDATE_B64}"
+            echo "ready=true"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Clean up pre-screen temporary files
+        if: always()
+        run: rm -rf "${RUNNER_TEMP}/prescreen-work"
+
   certify-and-sign:
+    needs: prepare
+    if: needs.prepare.outputs.ready == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: official-signing
+    concurrency:
+      group: certify-and-sign
+      cancel-in-progress: false
     permissions:
       contents: write
+      pull-requests: write
+    outputs:
+      pushed_to_main: ${{ steps.publish.outputs.pushed_to_main }}
+      pushed_sha: ${{ steps.publish.outputs.pushed_sha }}
+      release_tag: ${{ steps.publish.outputs.release_tag }}
+      signed_sha256: ${{ steps.sign.outputs.signed_sha256 }}
 
     steps:
-      - name: Check out repository
-        uses: actions/checkout@d23441a48e516b6c34aea4fa1551a30e30af803 # v6
+      - name: Anti-TOCTOU guard on PR state and pinned head SHA
+        if: needs.prepare.outputs.mode == 'pr'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ needs.prepare.outputs.pr_number }}
+          EXPECTED_HEAD_SHA: ${{ needs.prepare.outputs.pr_head_sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          pr_json="$(gh api "repos/${REPO}/pulls/${PR_NUMBER}")"
+          pr_state="$(printf '%s' "${pr_json}" | jq -r '.state')"
+          pr_draft="$(printf '%s' "${pr_json}" | jq -r '.draft')"
+          current_sha="$(printf '%s' "${pr_json}" | jq -r '.head.sha')"
 
-      - name: Validate inputs and check official-signing environment secrets
+          reason=""
+          if [[ "${pr_state}" != "open" ]]; then
+            reason="PR #${PR_NUMBER} is no longer open (state=\`${pr_state}\`)."
+          elif [[ "${pr_draft}" != "false" ]]; then
+            reason="PR #${PR_NUMBER} is currently marked as a draft."
+          elif [[ "${current_sha}" != "${EXPECTED_HEAD_SHA}" ]]; then
+            reason="PR #${PR_NUMBER} head commit changed after pre-screening (expected \`${EXPECTED_HEAD_SHA}\`, current \`${current_sha}\`)."
+          fi
+
+          if [[ -n "${reason}" ]]; then
+            abort_file="${RUNNER_TEMP}/toctou-abort.md"
+            cat > "${abort_file}" <<EOF
+          ## Official Co-Signing Aborted (Anti-TOCTOU Guard)
+
+          ${reason}
+
+          No signing keys were accessed. Please review the latest pre-screen check on this PR and approve the matching run instead ([aborted run](${RUN_URL})).
+          EOF
+            gh api -X POST "repos/${REPO}/issues/${PR_NUMBER}/comments" -F "body=@${abort_file}" >/dev/null || true
+            rm -f "${abort_file}"
+            echo "::error::Anti-TOCTOU guard aborted signing: ${reason}"
+            exit 1
+          fi
+          echo "Verified PR #${PR_NUMBER} is open, non-draft, and pinned to ${EXPECTED_HEAD_SHA}."
+
+      - name: Check official-signing environment secrets
         id: preflight
         env:
-          ASSET_URL: ${{ inputs.asset_url }}
-          EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
-          RELEASE_TAG: ${{ inputs.release_tag }}
           INTER_CERT: ${{ secrets.OFFICIAL_INTERMEDIATE_CERT }}
           INTER_KEY: ${{ secrets.OFFICIAL_INTERMEDIATE_KEY }}
         run: |
           set -euo pipefail
-
-          python3 - "${ASSET_URL}" <<'PY'
-          import sys
-          from urllib.parse import urlparse
-
-          raw = sys.argv[1]
-          if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in raw):
-              raise SystemExit("::error::asset_url must not contain whitespace or control characters.")
-          parsed = urlparse(raw)
-          if parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password:
-              raise SystemExit("::error::asset_url must be a valid credential-free HTTPS URL.")
-          PY
-          if [[ ! "${EXPECTED_SHA256}" =~ ^[0-9a-f]{64}$ ]]; then
-            echo "::error::expected_sha256 must be a 64-character lowercase hexadecimal SHA-256 digest."
-            exit 1
-          fi
-          if [[ -n "${RELEASE_TAG}" && ! "${RELEASE_TAG}" =~ ^[A-Za-z0-9._-]+$ ]]; then
-            echo "::error::release_tag may only contain ASCII letters, digits, '.', '_' and '-'."
-            exit 1
-          fi
-
           missing=()
           [[ -n "${INTER_CERT}" ]] || missing+=("OFFICIAL_INTERMEDIATE_CERT")
           [[ -n "${INTER_KEY}" ]] || missing+=("OFFICIAL_INTERMEDIATE_KEY")
@@ -91,6 +308,14 @@ jobs:
             echo "ready=true" >> "${GITHUB_OUTPUT}"
           fi
 
+      - name: Check out latest trusted main branch
+        if: steps.preflight.outputs.ready == 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa1551a30e30af803 # v6
+        with:
+          repository: ${{ github.repository }}
+          ref: main
+          fetch-depth: 0
+
       - name: Download and verify pinned agt 1.0 binary
         if: steps.preflight.outputs.ready == 'true'
         env:
@@ -105,8 +330,8 @@ jobs:
           chmod 700 "${WORK}" "${WORK}/keys"
 
           BASE="https://github.com/Aegyce/agt/releases/download/${AGT_VERSION_TAG}"
-          curl -fsSL --proto '=https' --tlsv1.2 "${BASE}/${AGT_TARBALL}" -o "${WORK}/bin/${AGT_TARBALL}"
-          curl -fsSL --proto '=https' --tlsv1.2 "${BASE}/${AGT_TARBALL}.sha256" -o "${WORK}/bin/${AGT_TARBALL}.sha256"
+          curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 "${BASE}/${AGT_TARBALL}" -o "${WORK}/bin/${AGT_TARBALL}"
+          curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 "${BASE}/${AGT_TARBALL}.sha256" -o "${WORK}/bin/${AGT_TARBALL}.sha256"
 
           (
             cd "${WORK}/bin"
@@ -121,19 +346,29 @@ jobs:
           echo "Verified tool: ${ver}"
           [[ "${ver}" == "agt 1.0" ]] || { echo "::error::Unexpected agt version: ${ver}"; exit 1; }
 
-      - name: Fetch submitted .agt, verify expected SHA-256 and run security guards
+      - name: Re-fetch submitted .agt, verify expected SHA-256 and match archive metadata
         if: steps.preflight.outputs.ready == 'true'
         id: inspect
         env:
-          ASSET_URL: ${{ inputs.asset_url }}
-          EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          MODE: ${{ needs.prepare.outputs.mode }}
+          ASSET_URL: ${{ needs.prepare.outputs.asset_url }}
+          EXPECTED_SHA256: ${{ needs.prepare.outputs.expected_sha256 }}
+          CUSTOM_TAG: ${{ needs.prepare.outputs.release_tag }}
+          CANDIDATE_B64: ${{ needs.prepare.outputs.candidate_b64 }}
         run: |
           set -euo pipefail
           umask 077
           WORK="${RUNNER_TEMP}/sign-work"
           AGT_BIN="${WORK}/bin/agt-linux-x86_64-1.0/agt"
 
-          curl -fsSL --proto '=https' --tlsv1.2 --max-filesize 35000000 \
+          python3 scripts/certification_helper.py validate-manual-inputs \
+            --asset-url "${ASSET_URL}" \
+            --expected-sha256 "${EXPECTED_SHA256}" \
+            --release-tag "${CUSTOM_TAG}" >/dev/null
+
+          curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --max-filesize 35000000 \
             "${ASSET_URL}" -o "${WORK}/submitted.agt"
 
           actual_sha256="$(sha256sum "${WORK}/submitted.agt" | awk '{print $1}')"
@@ -146,68 +381,35 @@ jobs:
           "${AGT_BIN}" verify "${WORK}/submitted.agt" --json > "${WORK}/verify-pre.json"
           "${AGT_BIN}" inspect "${WORK}/submitted.agt" --json > "${WORK}/inspect.json"
 
-          python3 - "${WORK}/inspect.json" "${WORK}/submitted.agt" "${GITHUB_OUTPUT}" <<'PY'
-          import json
-          import re
-          import sys
-          import zipfile
-          from pathlib import Path
+          if [[ "${MODE}" == "pr" ]]; then
+            printf '%s' "${CANDIDATE_B64}" | base64 -d > "${WORK}/candidate.json"
+            python3 scripts/certification_helper.py verify-archive-match \
+              --archive "${WORK}/submitted.agt" \
+              --inspect "${WORK}/inspect.json" \
+              --candidate "${WORK}/candidate.json" \
+              --github-output "${GITHUB_OUTPUT}" > "${WORK}/archive-meta.json"
+          else
+            python3 scripts/certification_helper.py verify-archive-match \
+              --archive "${WORK}/submitted.agt" \
+              --inspect "${WORK}/inspect.json" \
+              --github-output "${GITHUB_OUTPUT}" > "${WORK}/archive-meta.json"
+          fi
 
-          info = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-          with zipfile.ZipFile(sys.argv[2], "r") as zf:
-              manifest = json.loads(zf.read("META-INF/manifest.json").decode("utf-8"))
+          agent_id="$(jq -r '.agent_id' "${WORK}/archive-meta.json")"
+          agent_ver="$(jq -r '.agent_version' "${WORK}/archive-meta.json")"
+          target_tag="${CUSTOM_TAG:-cert-${agent_id}-v${agent_ver}}"
+          if gh release view "${target_tag}" --repo "${REPO}" >/dev/null 2>&1; then
+            echo "::error::Release tag '${target_tag}' already exists; use a fresh immutable tag."
+            exit 1
+          fi
+          echo "release_tag=${target_tag}" >> "${GITHUB_OUTPUT}"
 
-          id_re = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-          ver_re = re.compile(r"^\d+\.\d+$")
-          py_re = re.compile(r"^3\.\d+$")
-          sha_re = re.compile(r"^[0-9a-f]{64}$")
-
-          agent_id = info["agent_id"]
-          display_name = info.get("name") or agent_id
-          kind = info["kind"]
-          version = info["agent_version"]
-          source_namespace = info["source_namespace"]
-          source_name = info["source_name"]
-          python_minor = info["python_minor"]
-          agent_source_id = manifest["agent_source_id"]
-
-          for label, val, rx in (
-              ("agent_id", agent_id, id_re),
-              ("source_namespace", source_namespace, id_re),
-              ("source_name", source_name, id_re),
-              ("agent_version", version, ver_re),
-              ("python_minor", python_minor, py_re),
-              ("agent_source_id", agent_source_id, sha_re),
-          ):
-              if not isinstance(val, str) or not rx.fullmatch(val):
-                  raise SystemExit(f"Invalid {label}: {val!r}")
-          if kind not in ("general", "collaboration", "domain"):
-              raise SystemExit(f"Invalid kind: {kind!r}")
-          if source_namespace == "system":
-              raise SystemExit("Reserved namespace 'system' is not allowed")
-
-          out_path = Path(sys.argv[3])
-          with out_path.open("a", encoding="utf-8") as fh:
-              fh.write(f"agent_id={agent_id}\n")
-              fh.write(f"display_name={display_name}\n")
-              fh.write(f"kind={kind}\n")
-              fh.write(f"agent_version={version}\n")
-              fh.write(f"source_namespace={source_namespace}\n")
-              fh.write(f"source_name={source_name}\n")
-              fh.write(f"python_minor={python_minor}\n")
-              fh.write(f"agent_source_id={agent_source_id}\n")
-              fh.write(f"asset_name={agent_id}-{version}.agt\n")
-          print(f"Inspected {agent_id} {version} ({source_namespace}/{source_name}, python={python_minor})")
-          PY
-
-      - name: Issue ephemeral leaf certificate, co-sign with chain, and verify offline
+      - name: Issue ephemeral leaf certificate, co-sign with chain, and wipe keys immediately
         if: steps.preflight.outputs.ready == 'true'
         id: sign
         env:
           INTER_CERT: ${{ secrets.OFFICIAL_INTERMEDIATE_CERT }}
           INTER_KEY: ${{ secrets.OFFICIAL_INTERMEDIATE_KEY }}
-          AGENT_ID: ${{ steps.inspect.outputs.agent_id }}
-          AGENT_VERSION: ${{ steps.inspect.outputs.agent_version }}
           SOURCE_NAMESPACE: ${{ steps.inspect.outputs.source_namespace }}
           ASSET_NAME: ${{ steps.inspect.outputs.asset_name }}
         run: |
@@ -217,6 +419,7 @@ jobs:
           KEYS="${WORK}/keys"
           OUT="${WORK}/out"
           AGT_BIN="${WORK}/bin/agt-linux-x86_64-1.0/agt"
+          trap 'rm -rf "${KEYS}"' EXIT
 
           printf '%s\n' "${INTER_CERT}" > "${KEYS}/intermediate.pem"
           printf '%s\n' "${INTER_KEY}" > "${KEYS}/intermediate.key"
@@ -253,23 +456,6 @@ jobs:
           # Wipe ephemeral leaf and intermediate signing keys immediately
           rm -rf "${KEYS}"
 
-          # Offline full-chain verification against repository trust/ directory
-          "${AGT_BIN}" verify --trust-dir ./trust "${OUT}/${ASSET_NAME}" --json > "${WORK}/verify-signed.json"
-          cat "${WORK}/verify-signed.json"
-
-          python3 - "${WORK}/verify-signed.json" "${GITHUB_OUTPUT}" <<'PY'
-          import json
-          import sys
-          from pathlib import Path
-
-          res = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-          if not (res.get("valid") and res.get("signed") and res.get("trust_verified")):
-              raise SystemExit(f"Offline trust-chain verification failed: {res}")
-          with Path(sys.argv[2]).open("a", encoding="utf-8") as fh:
-              fh.write(f"certified_namespace={'true' if res.get('certified_namespace') else 'false'}\n")
-          print("Verified full trust chain (leaf -> intermediate -> trust/publishers.pem + trust/revocations.pem).")
-          PY
-
           (
             cd "${OUT}"
             sha256sum "${ASSET_NAME}" > "${ASSET_NAME}.sha256"
@@ -277,11 +463,71 @@ jobs:
           signed_sha256="$(awk '{print $1}' "${OUT}/${ASSET_NAME}.sha256")"
           echo "signed_sha256=${signed_sha256}" >> "${GITHUB_OUTPUT}"
 
-      - name: Publish signed .agt release assets and print catalog.json snippet
+      - name: Apply signed entry, verify full trust chain offline, and validate catalog
         if: steps.preflight.outputs.ready == 'true'
+        id: verify_and_apply
+        env:
+          MODE: ${{ needs.prepare.outputs.mode }}
+          REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ steps.inspect.outputs.release_tag }}
+          ASSET_NAME: ${{ steps.inspect.outputs.asset_name }}
+          AGENT_SOURCE_ID: ${{ steps.inspect.outputs.agent_source_id }}
+          SIGNED_SHA256: ${{ steps.sign.outputs.signed_sha256 }}
+        run: |
+          set -euo pipefail
+          WORK="${RUNNER_TEMP}/sign-work"
+          OUT="${WORK}/out"
+          AGT_BIN="${WORK}/bin/agt-linux-x86_64-1.0/agt"
+
+          if [[ "${MODE}" == "pr" ]]; then
+            python3 scripts/certification_helper.py apply-signed-entry \
+              --catalog catalog.json \
+              --trust-policy trust/policy.json \
+              --candidate "${WORK}/candidate.json" \
+              --repository "https://github.com/${REPO}" \
+              --release-tag "${RELEASE_TAG}" \
+              --asset-name "${ASSET_NAME}" \
+              --signed-sha256 "${SIGNED_SHA256}" \
+              --agent-source-id "${AGENT_SOURCE_ID}" \
+              --github-output "${GITHUB_OUTPUT}"
+          else
+            echo "policy_updated=false" >> "${GITHUB_OUTPUT}"
+          fi
+
+          "${AGT_BIN}" verify --trust-dir ./trust "${OUT}/${ASSET_NAME}" --json > "${WORK}/verify-signed.json"
+          cat "${WORK}/verify-signed.json"
+
+          python3 - "${WORK}/verify-signed.json" "${MODE}" "${GITHUB_OUTPUT}" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          res = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          mode = sys.argv[2]
+          out_path = Path(sys.argv[3])
+          if not (res.get("valid") and res.get("signed") and res.get("trust_verified")):
+              raise SystemExit(f"Offline trust-chain verification failed: {res}")
+          if mode == "pr" and not res.get("certified_namespace"):
+              raise SystemExit(f"Expected certified_namespace=true after applying trust/policy.json: {res}")
+          with out_path.open("a", encoding="utf-8") as fh:
+              fh.write(f"certified_namespace={'true' if res.get('certified_namespace') else 'false'}\n")
+          print("Verified full trust chain (leaf -> intermediate -> trust/publishers.pem + trust/revocations.pem).")
+          PY
+
+          if [[ "${MODE}" == "pr" ]]; then
+            python3 scripts/validate_catalog.py
+            python3 -m unittest discover -s tests -v
+          fi
+
+      - name: Publish immutable release, push main and close PR (or print manual snippet)
+        if: steps.preflight.outputs.ready == 'true'
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
+          MODE: ${{ needs.prepare.outputs.mode }}
           REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ needs.prepare.outputs.pr_number }}
+          PR_HEAD_SHA: ${{ needs.prepare.outputs.pr_head_sha }}
           AGENT_ID: ${{ steps.inspect.outputs.agent_id }}
           DISPLAY_NAME: ${{ steps.inspect.outputs.display_name }}
           KIND: ${{ steps.inspect.outputs.kind }}
@@ -290,18 +536,31 @@ jobs:
           PYTHON_MINOR: ${{ steps.inspect.outputs.python_minor }}
           AGENT_SOURCE_ID: ${{ steps.inspect.outputs.agent_source_id }}
           ASSET_NAME: ${{ steps.inspect.outputs.asset_name }}
+          RELEASE_TAG: ${{ steps.inspect.outputs.release_tag }}
           SIGNED_SHA256: ${{ steps.sign.outputs.signed_sha256 }}
-          CERTIFIED_NS: ${{ steps.sign.outputs.certified_namespace }}
-          CUSTOM_TAG: ${{ inputs.release_tag }}
-          SUBMITTED_SHA256: ${{ inputs.expected_sha256 }}
+          CERTIFIED_NS: ${{ steps.verify_and_apply.outputs.certified_namespace }}
+          POLICY_UPDATED: ${{ steps.verify_and_apply.outputs.policy_updated }}
+          SUBMITTED_SHA256: ${{ needs.prepare.outputs.expected_sha256 }}
         run: |
           set -euo pipefail
           OUT="${RUNNER_TEMP}/sign-work/out"
-          TAG="${CUSTOM_TAG:-cert-${AGENT_ID}-v${AGENT_VERSION}}"
+          TAG="${RELEASE_TAG}"
 
           if gh release view "${TAG}" --repo "${REPO}" >/dev/null 2>&1; then
             echo "::error::Release tag '${TAG}' already exists; use a fresh immutable tag."
             exit 1
+          fi
+
+          release_notes="Co-signed via Aegyce official-signing protected environment after explicit human maintainer approval.
+
+          - Agent ID: \`${AGENT_ID}\`
+          - Version: \`${AGENT_VERSION}\`
+          - Publisher Namespace: \`${SOURCE_NAMESPACE}\`
+          - Reviewed Unsigned SHA-256: \`${SUBMITTED_SHA256}\`
+          - Official Co-Signed SHA-256: \`${SIGNED_SHA256}\`"
+          if [[ "${MODE}" == "pr" ]]; then
+            release_notes="${release_notes}
+          - Certification PR: #${PR_NUMBER} (\`${PR_HEAD_SHA}\`)"
           fi
 
           gh release create "${TAG}" \
@@ -309,13 +568,79 @@ jobs:
             "${OUT}/${ASSET_NAME}.sha256" \
             --repo "${REPO}" \
             --title "Official Certified ${DISPLAY_NAME} ${AGENT_VERSION}" \
-            --notes "Co-signed via Aegyce official-signing protected environment after explicit human maintainer approval.
+            --notes "${release_notes}"
 
-          - Agent ID: \`${AGENT_ID}\`
-          - Version: \`${AGENT_VERSION}\`
-          - Publisher Namespace: \`${SOURCE_NAMESPACE}\`
-          - Reviewed Unsigned SHA-256: \`${SUBMITTED_SHA256}\`
-          - Official Co-Signed SHA-256: \`${SIGNED_SHA256}\`"
+          echo "release_tag=${TAG}" >> "${GITHUB_OUTPUT}"
+
+          if [[ "${MODE}" == "pr" ]]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add catalog.json
+            if ! git diff --quiet -- trust/policy.json; then
+              git add trust/policy.json
+            fi
+
+            commit_body="Approved in official-signing environment for PR #${PR_NUMBER} (pinned ${PR_HEAD_SHA}).
+
+          Release: https://github.com/${REPO}/releases/tag/${TAG}
+          Asset: ${ASSET_NAME}
+          Signed-SHA256: ${SIGNED_SHA256}
+          Policy-Updated: ${POLICY_UPDATED}"
+            git commit -m "certify(${AGENT_ID}): co-sign ${AGENT_ID} ${AGENT_VERSION} (#${PR_NUMBER})" -m "${commit_body}"
+
+            git fetch origin main
+            git rebase origin/main
+            python3 scripts/validate_catalog.py
+            git push origin HEAD:main
+
+            PUSHED_SHA="$(git rev-parse HEAD)"
+            echo "pushed_to_main=true" >> "${GITHUB_OUTPUT}"
+            echo "pushed_sha=${PUSHED_SHA}" >> "${GITHUB_OUTPUT}"
+
+            policy_note=""
+            if [[ "${POLICY_UPDATED}" == "true" ]]; then
+              policy_note="- **Trust Policy**: Added \`${SOURCE_NAMESPACE}\` to \`trust/policy.json\` (\`certified\`)."
+            fi
+
+            complete_file="${RUNNER_TEMP}/sign-work/complete-comment.md"
+            cat > "${complete_file}" <<EOF
+          ## Official Certification & Co-Signing Completed
+
+          This agent has been co-signed in the protected \`official-signing\` environment and published to \`main\`.
+
+          - **Immutable Release**: https://github.com/${REPO}/releases/tag/${TAG}
+          - **Signed Asset**: \`${ASSET_NAME}\`
+          - **Official Co-Signed SHA-256**: \`${SIGNED_SHA256}\`
+          - **Catalog Commit (\`main\`)**: https://github.com/${REPO}/commit/${PUSHED_SHA}
+          - **Live Marketplace**: https://aegyce.com/marketplace/ (syncing automatically via \`sync-catalog.yml\`)
+          ${policy_note}
+
+          ### Verify Offline
+
+          \`\`\`bash
+          sha256sum -c ${ASSET_NAME}.sha256
+          agt verify --trust-dir trust/ ${ASSET_NAME}
+          \`\`\`
+
+          Closing this PR automatically because the co-signed entry has been committed directly to \`main\`.
+          EOF
+            gh api -X POST "repos/${REPO}/issues/${PR_NUMBER}/comments" -F "body=@${complete_file}" >/dev/null
+            gh pr close "${PR_NUMBER}" --repo "${REPO}"
+
+            {
+              echo "## Official Co-Signing Completed (PR #${PR_NUMBER})"
+              echo ""
+              echo "- **Release**: \`https://github.com/${REPO}/releases/tag/${TAG}\`"
+              echo "- **Signed Asset**: \`${ASSET_NAME}\`"
+              echo "- **Signed SHA-256**: \`${SIGNED_SHA256}\`"
+              echo "- **Main Commit**: \`${PUSHED_SHA}\`"
+              echo "- **Trust Policy Updated**: \`${POLICY_UPDATED}\`"
+            } >> "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          fi
+
+          echo "pushed_to_main=false" >> "${GITHUB_OUTPUT}"
+          echo "pushed_sha=" >> "${GITHUB_OUTPUT}"
 
           python3 - "${TAG}" "${GITHUB_STEP_SUMMARY}" <<'PY'
           import json
@@ -346,7 +671,7 @@ jobs:
               },
           }
           with summary_path.open("a", encoding="utf-8") as fh:
-              fh.write("## Official Co-Signing Completed\n\n")
+              fh.write("## Official Co-Signing Completed (Manual Dispatch)\n\n")
               fh.write(f"- **Release**: `https://github.com/{os.environ['REPO']}/releases/tag/{tag}`\n")
               fh.write(f"- **Signed Asset**: `{os.environ['ASSET_NAME']}`\n")
               fh.write(f"- **Signed SHA-256**: `{os.environ['SIGNED_SHA256']}`\n")
@@ -363,3 +688,11 @@ jobs:
       - name: Scrub temporary workspace and key material
         if: always()
         run: rm -rf "${RUNNER_TEMP}/sign-work"
+
+  sync-website:
+    needs: certify-and-sign
+    if: needs.certify-and-sign.outputs.pushed_to_main == 'true'
+    uses: ./.github/workflows/sync-catalog.yml
+    with:
+      ref: ${{ needs.certify-and-sign.outputs.pushed_sha }}
+    secrets: inherit
