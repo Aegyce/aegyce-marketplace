@@ -11,11 +11,11 @@
 | Agent 标识 | 显示名称 | 类型 | 版本 | Python | 分发方式 | 职责简介 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `aesy` | Aesy | `general` | `1.0` | `3.12` | [GitHub Release `v1.0`](https://github.com/Aegyce/agent-aesy/releases/tag/v1.0)（`aesy-1.0.agt`） | 本机非跨系统场景下的内置通用 Agent，处理本机日常分析、公文起草、只读系统检查、网页检索、工作区编程与 Python 脚本等任务。 |
-| `aeco` | Aeco | `collaboration` | `1.0` | `3.12` | 随 Aegyce OS `1.0` 内置交付 | 跨系统场景下在本机使用的内置通用 Agent，负责跨主机对等协作与任务委派。 |
-| `app-compat` | AppCompat | `domain` | `1.0` | `3.12` | 随 Aegyce OS `1.0` 内置交付 | 诊断应用程序在当前 Aegyce OS 运行所需的动态库、解释器与依赖条件，并生成可验证的运行环境适配方案。 |
-| `codecraft` | CodeCraft | `domain` | `1.0` | `3.12` | 随 Aegyce OS `1.0` 内置交付 | 在独立工作区内完成代码仓库梳理、功能开发、测试调试与代码审查重构任务。 |
-| `doccraft` | DocCraft | `domain` | `1.0` | `3.12` | 随 Aegyce OS `1.0` 内置交付 | 在工作区内起草、审校与整理技术文档、GB/T 9704—2012 公文及交付报告。 |
-| `sysops` | SysOps | `domain` | `1.0` | `3.12` | 随 Aegyce OS `1.0` 内置交付 | 分析系统健康指标、预测容量趋势、定位运行故障，并执行有边界且支持版本回滚的检查点修复。 |
+| `aeco` | Aeco | `collaboration` | `1.0` | `3.12` | [GitHub Release `v1.0`](https://github.com/Aegyce/agent-aeco/releases/tag/v1.0)（`aeco-1.0.agt`） | 跨系统场景下在本机使用的内置通用 Agent，负责跨主机对等协作与任务委派。 |
+| `app-compat` | AppCompat | `domain` | `1.0` | `3.12` | [GitHub Release `v1.0`](https://github.com/Aegyce/agent-app-compat/releases/tag/v1.0)（`app-compat-1.0.agt`） | 诊断应用程序在当前 Aegyce OS 运行所需的动态库、解释器与依赖条件，并生成可验证的运行环境适配方案。 |
+| `codecraft` | CodeCraft | `domain` | `1.0` | `3.12` | [GitHub Release `v1.0`](https://github.com/Aegyce/agent-codecraft/releases/tag/v1.0)（`codecraft-1.0.agt`） | 在独立工作区内完成代码仓库梳理、功能开发、测试调试与代码审查重构任务。 |
+| `doccraft` | DocCraft | `domain` | `1.0` | `3.12` | [GitHub Release `v1.0`](https://github.com/Aegyce/agent-doccraft/releases/tag/v1.0)（`doccraft-1.0.agt`） | 在工作区内起草、审校与整理技术文档、GB/T 9704—2012 公文及交付报告。 |
+| `sysops` | SysOps | `domain` | `1.0` | `3.12` | [GitHub Release `v1.0`](https://github.com/Aegyce/agent-sysops/releases/tag/v1.0)（`sysops-1.0.agt`） | 分析系统健康指标、预测容量趋势、定位运行故障，并执行有边界且支持版本回滚的检查点修复。 |
 
 ## 在 Aegyce OS 中验证与安装
 
