@@ -2,6 +2,7 @@
 """Unit tests for the Aegyce Marketplace .agt catalog validator."""
 
 import contextlib
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -33,6 +34,24 @@ class CatalogValidationTests(unittest.TestCase):
         catalog = vc.validate_catalog(ROOT)
         ids = [agent["agent_id"] for agent in catalog["agents"]]
         self.assertEqual(ids, ["aesy", "aeco", "app-compat", "codecraft", "doccraft", "sysops"])
+        self.assertEqual({agent["publisher_namespace"] for agent in catalog["agents"]}, {"aegyce"})
+        for agent in catalog["agents"]:
+            canonical = json.dumps(
+                {
+                    "namespace": agent["publisher_namespace"],
+                    "name": agent["agent_id"],
+                    "architecture": "aegyce-agent-v1",
+                },
+                separators=(",", ":"),
+                ensure_ascii=False,
+            ).encode("utf-8")
+            self.assertEqual(
+                agent["agent_source_id"],
+                hashlib.sha256(canonical).hexdigest(),
+                agent["agent_id"],
+            )
+        policy = json.loads((ROOT / "trust/policy.json").read_text(encoding="utf-8"))
+        self.assertEqual(policy["certified"], ["aegyce"])
         aesy = catalog["agents"][0]
         self.assertEqual(aesy["distribution"], "github-release")
         self.assertEqual(aesy["version"], "1.0")

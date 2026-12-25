@@ -329,7 +329,7 @@ class RenderPrescreenCommentTests(unittest.TestCase):
         pr_catalog = copy.deepcopy(base_catalog)
         pr_catalog["agents"].append(make_new_entry(display_name="Acme | `Lint`"))
         candidate = ch.extract_pr_candidate(base_catalog, pr_catalog, ["catalog.json"])
-        policy = {"certified": ["aegyce", "aesy"], "revoked_keys": []}
+        policy = {"certified": ["aegyce"], "revoked_keys": []}
 
         md_new = ch.render_prescreen_comment(
             pr_head_sha=SAMPLE_HEAD_SHA,
@@ -350,7 +350,7 @@ class RenderPrescreenCommentTests(unittest.TestCase):
         self.assertIn("Approve and deploy", md_new)
         self.assertIn("Acme \\| 'Lint'", md_new)
 
-        policy_existing = {"certified": ["aegyce", "aesy", "acme"], "revoked_keys": []}
+        policy_existing = {"certified": ["aegyce", "acme"], "revoked_keys": []}
         md_existing = ch.render_prescreen_comment(
             pr_head_sha=SAMPLE_HEAD_SHA,
             run_url=SAMPLE_RUN_URL,
