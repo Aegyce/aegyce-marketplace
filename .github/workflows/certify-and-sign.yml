@@ -491,6 +491,9 @@ jobs:
               --agent-source-id "${AGENT_SOURCE_ID}" \
               --github-output "${GITHUB_OUTPUT}"
           else
+            # Manual releases have no catalog entry yet. Compare with the approved metadata.
+            python3 scripts/certification_helper.py verify-archive-match \
+              --archive "${OUT}/${ASSET_NAME}" --inspect "${WORK}/inspect.json" | cmp - "${WORK}/archive-meta.json"
             echo "policy_updated=false" >> "${GITHUB_OUTPUT}"
           fi
 
@@ -515,7 +518,7 @@ jobs:
           PY
 
           if [[ "${MODE}" == "pr" ]]; then
-            python3 scripts/validate_catalog.py
+            python3 scripts/validate_catalog.py --signed-archive "${OUT}/${ASSET_NAME}"
             python3 -m unittest discover -s tests -v
           fi
 

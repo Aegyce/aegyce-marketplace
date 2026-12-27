@@ -2,11 +2,17 @@
 """Validate the Aegyce Marketplace .agt catalog, trust roots, and repository hygiene."""
 
 import argparse
+import hashlib
 import json
 from pathlib import Path, PurePosixPath
 import re
 import shlex
+import subprocess
 import sys
+import tempfile
+from urllib.parse import quote
+
+from certification_helper import archive_identity
 
 SCHEMA_VERSION = "aegyce-marketplace/1"
 MARKETPLACE_REPO_URL = "https://github.com/Aegyce/aegyce-marketplace"
@@ -209,6 +215,9 @@ def validate_catalog(root: Path, *, allow_pending_namespace: bool = False) -> di
             if not isinstance(summary.get(lang), str) or not summary[lang].strip():
                 raise ValueError(f"{agent_id}: missing summary.{lang}")
 
+        # agt resolves download_url before the declared distribution.
+        if "download_url" in entry:
+            raise ValueError(f"{agent_id}: download_url would override catalog release coordinates")
         distribution = entry.get("distribution")
         if distribution not in VALID_DISTRIBUTIONS:
             raise ValueError(f"{agent_id}: invalid distribution {distribution!r}")
@@ -242,6 +251,29 @@ def validate_catalog(root: Path, *, allow_pending_namespace: bool = False) -> di
     return catalog
 
 
+def validate_release(entry: dict, path: Path) -> None:
+    with path.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != entry["sha256"]:
+            raise ValueError(f"{entry['agent_id']}: archive SHA-256 mismatch")
+    namespace, source_id = archive_identity(path)
+    mismatches = [key for key, value in (("publisher_namespace", namespace), ("agent_source_id", source_id))
+                  if entry.get(key) != value]
+    if mismatches:
+        raise ValueError(f"{entry['agent_id']}: archive does not match catalog {', '.join(mismatches)}")
+
+
+def check_releases(catalog: dict) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "release.agt"
+        for entry in catalog["agents"]:
+            if entry["distribution"] != "github-release":
+                continue
+            url = f"{entry['repository']}/releases/download/{entry['release_tag']}/{quote(entry['asset_name'])}"
+            subprocess.run(["curl", "-fsSL", "--proto", "=https", "--proto-redir", "=https",
+                            "--max-filesize", "35000000", "--max-time", "40", "-o", str(path), url], check=True)
+            validate_release(entry, path)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Validate the Aegyce Marketplace .agt catalog, trust roots, and repository hygiene."
@@ -251,9 +283,19 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Allow valid non-system publisher namespaces not yet in trust/policy.json (PR pre-screening only).",
     )
+    releases = parser.add_mutually_exclusive_group()
+    releases.add_argument("--check-releases", action="store_true", help="Verify published GitHub release archives.")
+    releases.add_argument("--signed-archive", type=Path, help="Verify a signed asset before publishing it.")
     args = parser.parse_args(argv)
     root = Path(__file__).resolve().parents[1]
     catalog = validate_catalog(root, allow_pending_namespace=args.allow_pending_namespace)
+    if args.check_releases:
+        check_releases(catalog)
+    if args.signed_archive:
+        matches = [a for a in catalog["agents"] if a.get("asset_name") == args.signed_archive.name]
+        if len(matches) != 1:
+            raise ValueError(f"Expected one catalog entry for {args.signed_archive.name}")
+        validate_release(matches[0], args.signed_archive)
     mode = "PR pending-namespace" if args.allow_pending_namespace else "strict"
     print(f"Validated {len(catalog['agents'])} official .agt agents and trust roots in {root.name} ({mode} mode).")
     return 0

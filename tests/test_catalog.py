@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -58,11 +59,38 @@ class CatalogValidationTests(unittest.TestCase):
         self.assertEqual(aesy["release_tag"], "v1.0")
         self.assertEqual(aesy["asset_name"], "aesy-1.0.agt")
 
+    def test_release_binds_digest_and_both_identity_fields(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "app-compat-1.0.agt"
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("META-INF/manifest.json", json.dumps({
+                    "source": {"namespace": "aegyce"}, "agent_source_id": "a" * 64,
+                }))
+            entry = dict(agent_id="app-compat", publisher_namespace="aegyce", agent_source_id="a" * 64,
+                         sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+            vc.validate_release(entry, path)
+            for field, value, error in (("publisher_namespace", "aesy", "publisher_namespace"),
+                                        ("agent_source_id", "b" * 64, "agent_source_id"),
+                                        ("agent_source_id", None, "agent_source_id"),
+                                        ("sha256", "c" * 64, "SHA-256")):
+                with self.subTest(field=field, value=value), self.assertRaisesRegex(ValueError, error):
+                    vc.validate_release({**entry, field: value}, path)
+
     def test_validator_script_pins_python_minor(self):
         for rel in ("scripts/validate_catalog.py", "scripts/certification_helper.py"):
             first_line = (ROOT / rel).read_bytes().split(b"\n", 1)[0]
             self.assertTrue(first_line.startswith(b"#!"), rel)
             self.assertEqual(vc.shebang_interpreter(first_line), "python3.12", rel)
+
+    def test_rejects_download_override_of_verified_release(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = copy_repo(Path(tmp))
+            catalog = repo / "catalog.json"
+            data = json.loads(catalog.read_text())
+            data["agents"][0]["download_url"] = "different.agt"
+            catalog.write_text(json.dumps(data))
+            with self.assertRaisesRegex(ValueError, "download_url"):
+                vc.validate_catalog(repo)
 
     def test_rejects_three_part_version(self):
         with tempfile.TemporaryDirectory() as tmp:

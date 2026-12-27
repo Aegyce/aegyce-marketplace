@@ -78,7 +78,7 @@ def make_inspect_payload(**overrides) -> dict:
 def write_synthetic_agt(path: Path, source_id: str = SAMPLE_SOURCE_ID, *, include_manifest: bool = True) -> Path:
     with zipfile.ZipFile(path, "w") as zf:
         if include_manifest:
-            zf.writestr("META-INF/manifest.json", json.dumps({"agent_source_id": source_id}))
+            zf.writestr("META-INF/manifest.json", json.dumps({"source": {"namespace": "acme"}, "agent_source_id": source_id}))
         zf.writestr("agent.toml", 'id = "acme-lint"\n')
     return path
 

@@ -284,12 +284,7 @@ def extract_pr_candidate(base_catalog: dict, pr_catalog: dict, changed_files: li
     return result
 
 
-def verify_archive_match(archive_path: Path, inspect_data: dict, candidate: dict | None = None) -> dict:
-    if not isinstance(inspect_data, dict):
-        raise ValueError("Inspect output must be a JSON object")
-    if not archive_path.is_file():
-        raise ValueError(f"Archive not found: {archive_path}")
-
+def archive_identity(archive_path: Path) -> tuple[str, str]:
     with zipfile.ZipFile(archive_path, "r") as zf:
         try:
             manifest_raw = zf.read("META-INF/manifest.json")
@@ -299,22 +294,38 @@ def verify_archive_match(archive_path: Path, inspect_data: dict, candidate: dict
     if not isinstance(manifest, dict):
         raise ValueError("META-INF/manifest.json must be a JSON object")
 
+    source = manifest.get("source")
+    namespace = source.get("namespace") if isinstance(source, dict) else None
+    source_id = manifest.get("agent_source_id")
+    if not isinstance(namespace, str) or not AGENT_ID_RE.fullmatch(namespace):
+        raise ValueError("Invalid manifest source.namespace")
+    if not isinstance(source_id, str) or not HEX_SHA256_RE.fullmatch(source_id):
+        raise ValueError("Invalid manifest agent_source_id")
+    return namespace, source_id
+
+
+def verify_archive_match(archive_path: Path, inspect_data: dict, candidate: dict | None = None) -> dict:
+    if not isinstance(inspect_data, dict):
+        raise ValueError("Inspect output must be a JSON object")
+    if not archive_path.is_file():
+        raise ValueError(f"Archive not found: {archive_path}")
+
+    namespace, agent_source_id = archive_identity(archive_path)
     agent_id = inspect_data.get("agent_id")
     display_name = inspect_data.get("name") or agent_id
     kind = inspect_data.get("kind")
     agent_version = inspect_data.get("agent_version")
     source_namespace = inspect_data.get("source_namespace")
+    if namespace != source_namespace:
+        raise ValueError(f"Manifest source.namespace {namespace!r} differs from inspect source_namespace {source_namespace!r}")
     source_name = inspect_data.get("source_name")
     python_minor = inspect_data.get("python_minor")
-    agent_source_id = manifest.get("agent_source_id")
 
     for label, val, rx in (
         ("agent_id", agent_id, AGENT_ID_RE),
-        ("source_namespace", source_namespace, AGENT_ID_RE),
         ("source_name", source_name, AGENT_ID_RE),
         ("agent_version", agent_version, TWO_PART_VERSION_RE),
         ("python_minor", python_minor, PYTHON_MINOR_RE),
-        ("agent_source_id", agent_source_id, HEX_SHA256_RE),
     ):
         if not isinstance(val, str) or not rx.fullmatch(val):
             raise ValueError(f"Invalid archive {label}: {val!r}")
