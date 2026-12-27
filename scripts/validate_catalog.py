@@ -38,13 +38,6 @@ def read_json(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def relative_path(value: str) -> PurePosixPath:
-    path = PurePosixPath(value)
-    if not value or path.is_absolute() or ".." in path.parts or "\\" in value or path == PurePosixPath("."):
-        raise ValueError(f"Unsafe relative path: {value!r}")
-    return path
-
-
 def _is_valid_github_repo_url(value: object) -> bool:
     return (
         isinstance(value, str)
@@ -80,29 +73,27 @@ def shebang_interpreter(line: bytes) -> str | None:
 
 
 def validate_trust(root: Path, trust_cfg: dict) -> set[str]:
-    if not isinstance(trust_cfg, dict):
-        raise ValueError("catalog.json must define a trust object")
-    for key in ("publishers", "revocations", "policy"):
-        rel = trust_cfg.get(key)
-        if not isinstance(rel, str):
-            raise ValueError(f"Missing trust.{key} path")
-        target = root / relative_path(rel)
+    public = {"publishers": "trust/publishers.pem", "revocations": "trust/revocations.pem", "policy": "trust/policy.json"}
+    if trust_cfg != public or (root / "trust").is_symlink():
+        raise ValueError("catalog.json must reference the three public Marketplace trust paths")
+    for rel in public.values():
+        target = root / rel
         if not target.is_file() or target.is_symlink():
             raise ValueError(f"Missing trust file: {rel}")
 
-    publishers_text = (root / relative_path(trust_cfg["publishers"])).read_text(encoding="utf-8")
+    publishers_text = (root / public["publishers"]).read_text(encoding="utf-8")
     if "-----BEGIN CERTIFICATE-----" not in publishers_text or "-----END CERTIFICATE-----" not in publishers_text:
         raise ValueError("trust/publishers.pem must contain a PEM X.509 certificate")
     if SECRET_RE.search(publishers_text):
         raise ValueError("Private key material found in trust/publishers.pem")
 
-    revocations_text = (root / relative_path(trust_cfg["revocations"])).read_text(encoding="utf-8")
+    revocations_text = (root / public["revocations"]).read_text(encoding="utf-8")
     if "-----BEGIN X509 CRL-----" not in revocations_text or "-----END X509 CRL-----" not in revocations_text:
         raise ValueError("trust/revocations.pem must contain a PEM X.509 CRL")
     if SECRET_RE.search(revocations_text):
         raise ValueError("Private key material found in trust/revocations.pem")
 
-    policy = read_json(root / relative_path(trust_cfg["policy"]))
+    policy = read_json(root / public["policy"])
     certified = policy.get("certified")
     if (
         not isinstance(certified, list)

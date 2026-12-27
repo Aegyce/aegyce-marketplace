@@ -137,6 +137,12 @@ class CatalogValidationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "CC-BY-NC-4.0"):
                 vc.validate_catalog(repo)
 
+    def test_trust_paths_must_match_public_downloads(self):
+        catalog = vc.read_json(ROOT / "catalog.json")
+        trust = catalog["trust"]
+        with self.assertRaisesRegex(ValueError, "trust paths"):
+            vc.validate_trust(ROOT, {**trust, "policy": "other/policy.json"})
+
     def test_rejects_private_key_in_trust_or_docs(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = copy_repo(Path(tmp))
