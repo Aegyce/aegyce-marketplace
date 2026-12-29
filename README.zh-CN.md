@@ -2,7 +2,7 @@
 
 [![简体中文（当前）](https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-8C2F39?style=flat-square)](README.zh-CN.md) [![English (available)](https://img.shields.io/badge/English-555555?style=flat-square)](README.md)
 
-**Aegyce Marketplace**是[Aegyce OS](https://github.com/Aegyce/Aegyce)（[aegyce.com](https://aegyce.com)）的官方**`.agt`**智能体目录、认证Pull Request受理与官方CA代签入口、Release摘要锁定索引及公开信任根/吊销列表仓库。认证条目合入`catalog.json`后会自动同步至`https://aegyce.com/marketplace/catalog.json`。本仓库同时提供在其他AI工具中复用`.agt`智能体包的通用指南。
+**Aegyce Marketplace**是[Aegyce OS](https://github.com/Aegyce/Aegyce)（[aegyce.com](https://aegyce.com)）的官方**`.agt`**智能体目录、认证Pull Request受理与官方CA代签入口、Release摘要锁定索引及公开信任根/吊销列表仓库。认证条目合入`catalog.json`后会自动同步至`https://marketplace.aegyce.com/catalog.json`。本仓库同时提供在其他AI工具中复用`.agt`智能体包的通用指南。
 
 ## 官方`.agt`智能体目录（`1.0`）
 

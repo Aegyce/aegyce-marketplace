@@ -486,7 +486,7 @@ def render_prescreen_comment(
         f"2. Open the [**Certify and Official Co-Sign Actions Run**]({run_url}) and click **Review deployments → `official-signing` → Approve and deploy**.",
         "3. Upon approval, the workflow verifies the PR is still open and pinned to this exact commit, co-signs with an ephemeral Ed25519 leaf cert via the Intermediate Co-Signing CA, verifies the full chain offline against `trust/`, publishes the immutable Release, updates `catalog.json`"
         + (" and `trust/policy.json`" if is_new_namespace else "")
-        + " on `main`, closes this PR, and automatically syncs `https://aegyce.com/marketplace/catalog.json`.",
+        + " on `main`, closes this PR, and automatically syncs `https://marketplace.aegyce.com/catalog.json`.",
         "",
     ]
     return "\n".join(lines)

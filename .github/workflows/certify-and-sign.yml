@@ -12,7 +12,7 @@ name: Certify and official co-sign .agt
 #   immutable Release, updates `catalog.json` (+ `trust/policy.json` if new), pushes
 #   to `main`, posts the release summary, and closes the PR.
 # - Job 3 (`sync-website`) invokes `sync-catalog.yml` via `workflow_call` to sync
-#   `https://aegyce.com/marketplace/catalog.json` immediately.
+#   `https://marketplace.aegyce.com/catalog.json` immediately.
 # - `workflow_dispatch` remains available as a manual maintainer fallback.
 
 on:
@@ -615,7 +615,7 @@ jobs:
           - **Signed Asset**: \`${ASSET_NAME}\`
           - **Official Co-Signed SHA-256**: \`${SIGNED_SHA256}\`
           - **Catalog Commit (\`main\`)**: https://github.com/${REPO}/commit/${PUSHED_SHA}
-          - **Live Marketplace**: https://aegyce.com/marketplace/ (syncing automatically via \`sync-catalog.yml\`)
+          - **Live Marketplace**: https://marketplace.aegyce.com/ (syncing automatically via \`sync-catalog.yml\`)
           ${policy_note}
 
           ### Verify Offline

@@ -1,4 +1,4 @@
-name: Sync catalog to aegyce.com
+name: Sync catalog to marketplace.aegyce.com
 
 on:
   push:
@@ -92,6 +92,6 @@ jobs:
           set -euo pipefail
           for file in catalog.json trust/publishers.pem trust/revocations.pem trust/policy.json; do
             curl -fsS --compressed --retry 3 --retry-delay 2 \
-              "https://aegyce.com/marketplace/$file" -o "$RUNNER_TEMP/live-marketplace"
+              "https://marketplace.aegyce.com/$file" -o "$RUNNER_TEMP/live-marketplace"
             cmp "$file" "$RUNNER_TEMP/live-marketplace"
           done
