@@ -64,9 +64,9 @@
       "distribution": "github-release",
       "source_repository": "https://github.com/Aegyce/agent-app-compat",
       "repository": "https://github.com/Aegyce/aegyce-marketplace",
-      "release_tag": "cert-app-compat-v1.0",
+      "release_tag": "cert-app-compat-v1.0-cca4e45a3868",
       "asset_name": "app-compat-1.0.agt",
-      "sha256": "22042b78a8a230dde1cf1103138e760f38cd3d15956a4af95648539f22160d57",
+      "sha256": "cca4e45a3868ec9113974bf3a0de0c251ba43439c021ab3ee51a0f7634afec2e",
       "license": "CC-BY-NC-4.0",
       "summary": {
         "en": "Diagnose missing libraries, interpreters, and runtime dependencies, and adapt applications to run cleanly on the current Aegyce OS system.",
