@@ -12,7 +12,7 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | `aesy` | Aesy | `general` | `1.0` | `3.12` | [GitHub Release `v1.0`](https://github.com/Aegyce/agent-aesy/releases/tag/v1.0)（`aesy-1.0.agt`） | 本机非跨系统场景下的内置通用智能体，处理日常分析、公文起草、只读系统检查、网页检索、工作区编程与Python执行等任务。 |
 | `aeco` | Aeco | `collaboration` | `1.0` | `3.12` | [GitHub Release `v1.0`](https://github.com/Aegyce/agent-aeco/releases/tag/v1.0)（`aeco-1.0.agt`） | 跨系统场景下的本机内置通用智能体，负责跨主机协作与任务委派。 |
-| `app-compat` | AppCompat | `domain` | `1.0` | `3.12` | [GitHub Release `cert-app-compat-v1.0`](https://github.com/Aegyce/aegyce-marketplace/releases/tag/cert-app-compat-v1.0)（`app-compat-1.0.agt`） | 诊断应用程序在当前Aegyce OS运行所需的动态库、解释器与依赖条件，并生成可验证的运行环境适配方案。 |
+| `app-compat` | AppCompat | `domain` | `1.0` | `3.12` | [GitHub Release `cert-app-compat-v1.0-cca4e45a3868`](https://github.com/Aegyce/aegyce-marketplace/releases/tag/cert-app-compat-v1.0-cca4e45a3868)（`app-compat-1.0.agt`） | 诊断应用程序在当前Aegyce OS运行所需的动态库、解释器与依赖条件，并生成可验证的运行环境适配方案。 |
 | `codecraft` | CodeCraft | `domain` | `1.0` | `3.12` | [GitHub Release `v1.0`](https://github.com/Aegyce/agent-codecraft/releases/tag/v1.0)（`codecraft-1.0.agt`） | 在隔离工作区内完成代码仓库分析、功能开发、测试调试与代码审查。 |
 | `doccraft` | DocCraft | `domain` | `1.0` | `3.12` | [GitHub Release `v1.0`](https://github.com/Aegyce/agent-doccraft/releases/tag/v1.0)（`doccraft-1.0.agt`） | 在工作区内起草、审校与整理技术文档、GB/T 9704—2012公文及交付报告。 |
 | `sysops` | SysOps | `domain` | `1.0` | `3.12` | [GitHub Release `v1.0`](https://github.com/Aegyce/agent-sysops/releases/tag/v1.0)（`sysops-1.0.agt`） | 分析系统健康指标、预测容量趋势、排查故障，并按权限边界执行可回滚修复。 |
