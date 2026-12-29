@@ -492,6 +492,14 @@ def render_prescreen_comment(
     return "\n".join(lines)
 
 
+def release_tags(repository: str, agent_id: str, version: str, sha256: str) -> tuple[str, ...]:
+    version_tag = f"v{version}"
+    if repository != MARKETPLACE_REPO_URL:
+        return (version_tag,)
+    certified = f"cert-{agent_id}-{version_tag}"
+    return version_tag, certified, f"{certified}-{sha256[:12]}"
+
+
 def apply_signed_entry(
     catalog_path: Path,
     trust_policy_path: Path,
@@ -545,11 +553,7 @@ def apply_signed_entry(
     if asset_name != expected_asset:
         raise ValueError(f"asset_name mismatch: expected {expected_asset!r}, got {asset_name!r}")
 
-    expected_tags = (
-        (f"v{version}", f"cert-{agent_id}-v{version}")
-        if repository == MARKETPLACE_REPO_URL
-        else (f"v{version}",)
-    )
+    expected_tags = release_tags(repository, agent_id, version, signed_sha256)
     if not isinstance(release_tag, str) or release_tag not in expected_tags:
         raise ValueError(f"Invalid release_tag {release_tag!r} for {repository} (expected {' or '.join(expected_tags)})")
 

@@ -70,6 +70,8 @@ python3.12 scripts/validate_catalog.py --allow-pending-namespace
 3. **带链代签、即刻销毁与离线验链**：运行`agt sign --cert leaf.pem --key leaf.key --chain intermediate.pem`完成代签，随即删除临时密钥目录；将代签条目写入`catalog.json`（若为新命名空间同步追加至`trust/policy.json`），立即运行`agt verify --trust-dir ./trust`离线校验完整信任链（`叶子证书 -> 中间代签CA -> trust/publishers.pem`、`trust/revocations.pem`及`certified_namespace = true`），并复跑严格模式`scripts/validate_catalog.py`与全部单元测试。
 4. **发布不可变Release、推送主分支、关闭PR并立即同步官网**：将签名后的`.agt`与`.sha256`发布至不可变GitHub Release（`cert-<agent_id>-v<version>`），自动提交并推送`catalog.json`（及有变更时的`trust/policy.json`）至`main`，在原PR留言附Release链接、代签后`SHA-256`与主分支提交链接后自动关闭该PR，随即通过`workflow_call`直接调用`.github/workflows/sync-catalog.yml`同步[官网目录](https://aegyce.com/marketplace/catalog.json)及同一提交中的`trust/publishers.pem`、`trust/revocations.pem`和`trust/policy.json`，并逐字节核对4个下载文件（同时保留`workflow_dispatch`供维护者手动兜底）。
 
+同一版本重新打包时，请按[目录](../catalog.json)中的`release_tag`下载。标签末尾可能带有连字符和签名归档SHA-256的前12位小写十六进制字符。安装前请核对完整摘要和签名。
+
 用户随后可使用本仓库[`trust/`](../trust/)目录离线校验已认证的`.agt`文件：
 
 ```bash

@@ -482,6 +482,25 @@ class ApplySignedEntryEndToEndTests(unittest.TestCase):
             self.assertEqual(validated["agents"][0]["release_tag"], "cert-aesy-v1.1")
             self.assertEqual(validated["agents"][0]["sha256"], SAMPLE_SIGNED_SHA)
 
+    def test_marketplace_rebuild_tag_matches_the_signed_archive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = copy_repo(Path(tmp))
+            catalog, policy = repo / "catalog.json", repo / "trust/policy.json"
+            entry = make_new_entry()
+            tag = f"cert-{entry['agent_id']}-v{entry['version']}-{SAMPLE_SIGNED_SHA[:12]}"
+            kwargs = dict(repository=ch.MARKETPLACE_REPO_URL, release_tag=tag,
+                          asset_name=entry["asset_name"], agent_source_id=SAMPLE_SOURCE_ID)
+            with self.assertRaisesRegex(ValueError, "release_tag"):
+                ch.apply_signed_entry(catalog, policy, entry, signed_sha256=SAMPLE_SHA, **kwargs)
+            ch.apply_signed_entry(catalog, policy, entry, signed_sha256=SAMPLE_SIGNED_SHA, **kwargs)
+            data = vc.validate_catalog(repo)
+            row = next(a for a in data["agents"] if a["agent_id"] == entry["agent_id"])
+            self.assertEqual(row["release_tag"], tag)
+            row["sha256"] = SAMPLE_SHA
+            catalog.write_text(json.dumps(data), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "release_tag"):
+                vc.validate_catalog(repo)
+
     def test_apply_omits_same_or_missing_source_repository_and_rejects_invalid(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = copy_repo(Path(tmp))

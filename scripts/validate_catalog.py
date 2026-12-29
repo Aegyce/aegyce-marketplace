@@ -12,16 +12,14 @@ import sys
 import tempfile
 from urllib.parse import quote
 
-from certification_helper import archive_identity
+from certification_helper import MARKETPLACE_REPO_URL, archive_identity, release_tags
 
 SCHEMA_VERSION = "aegyce-marketplace/1"
-MARKETPLACE_REPO_URL = "https://github.com/Aegyce/aegyce-marketplace"
 AGENT_ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 TWO_PART_VERSION_RE = re.compile(r"^\d+\.\d+$")
 PYTHON_MINOR_RE = re.compile(r"^3\.\d+$")
 HEX_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 GITHUB_REPO_RE = re.compile(r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
-RELEASE_TAG_RE = re.compile(r"^v\d+\.\d+$")
 
 VALID_KINDS = {"general", "collaboration", "domain"}
 VALID_DISTRIBUTIONS = {"github-release", "os-builtin"}
@@ -220,20 +218,16 @@ def validate_catalog(root: Path, *, allow_pending_namespace: bool = False) -> di
             if not _is_valid_github_repo_url(repo):
                 raise ValueError(f"{agent_id}: invalid GitHub repository URL {repo!r}")
             tag = entry.get("release_tag")
-            expected_tags = (
-                (f"v{version}", f"cert-{agent_id}-v{version}")
-                if repo == MARKETPLACE_REPO_URL
-                else (f"v{version}",)
-            )
+            sha256 = entry.get("sha256")
+            if not isinstance(sha256, str) or not HEX_SHA256_RE.fullmatch(sha256):
+                raise ValueError(f"{agent_id}: sha256 must be a 64-character lowercase hex digest")
+            expected_tags = release_tags(repo, agent_id, version, sha256)
             if not isinstance(tag, str) or tag not in expected_tags:
                 expected_desc = " or ".join(expected_tags)
                 raise ValueError(f"{agent_id}: release_tag must match {expected_desc}, got {tag!r}")
             asset = entry.get("asset_name")
             if not isinstance(asset, str) or not asset.endswith(".agt") or "/" in asset or "\\" in asset:
                 raise ValueError(f"{agent_id}: invalid .agt asset_name {asset!r}")
-            sha256 = entry.get("sha256")
-            if not isinstance(sha256, str) or not HEX_SHA256_RE.fullmatch(sha256):
-                raise ValueError(f"{agent_id}: sha256 must be a 64-character lowercase hex digest")
             source_id = entry.get("agent_source_id")
             if source_id is not None and (not isinstance(source_id, str) or not HEX_SHA256_RE.fullmatch(source_id)):
                 raise ValueError(f"{agent_id}: agent_source_id must be a 64-character lowercase hex digest")
