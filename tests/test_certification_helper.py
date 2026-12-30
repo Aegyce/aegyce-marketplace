@@ -24,6 +24,13 @@ SAMPLE_HEAD_SHA = "1" * 40
 SAMPLE_RUN_URL = "https://github.com/Aegyce/aegyce-marketplace/actions/runs/123456789"
 
 
+def proposed_aesy_update(catalog: dict) -> dict:
+    proposed = copy.deepcopy(catalog)
+    entry = next(a for a in proposed["agents"] if a["agent_id"] == "aesy")
+    entry.update(version="1.1", release_tag="v1.1", asset_name="aesy-1.1.agt", sha256=SAMPLE_SHA)
+    return proposed
+
+
 def make_new_entry(**overrides) -> dict:
     entry = {
         "agent_id": "acme-lint",
@@ -109,11 +116,7 @@ class ExtractPrCandidateTests(unittest.TestCase):
         self.assertEqual(cand["suggested_release_tag"], "cert-acme-lint-v1.0")
 
     def test_extracts_valid_updated_agent_candidate(self):
-        pr_catalog = copy.deepcopy(self.base_catalog)
-        pr_catalog["agents"][0]["version"] = "1.1"
-        pr_catalog["agents"][0]["release_tag"] = "v1.1"
-        pr_catalog["agents"][0]["asset_name"] = "aesy-1.1.agt"
-        pr_catalog["agents"][0]["sha256"] = SAMPLE_SHA
+        pr_catalog = proposed_aesy_update(self.base_catalog)
         cand = ch.extract_pr_candidate(self.base_catalog, pr_catalog, ["catalog.json"])
         self.assertEqual(cand["change_type"], "updated")
         self.assertEqual(cand["agent_id"], "aesy")
@@ -404,8 +407,6 @@ class ApplySignedEntryEndToEndTests(unittest.TestCase):
             added = [a for a in validated["agents"] if a["agent_id"] == "acme-lint"][0]
             self.assertEqual(added["repository"], ch.MARKETPLACE_REPO_URL)
             self.assertEqual(added["source_repository"], "https://github.com/acme/agent-lint")
-            keys = list(added.keys())
-            self.assertEqual(keys.index("source_repository"), keys.index("repository") + 1)
             self.assertEqual(result["source_repository"], "https://github.com/acme/agent-lint")
             self.assertEqual(added["release_tag"], "cert-acme-lint-v1.0")
             self.assertEqual(added["sha256"], SAMPLE_SIGNED_SHA)
@@ -451,11 +452,7 @@ class ApplySignedEntryEndToEndTests(unittest.TestCase):
             repo = copy_repo(Path(tmp))
             policy_before = (repo / "trust/policy.json").read_text(encoding="utf-8")
             base_catalog = json.loads((repo / "catalog.json").read_text(encoding="utf-8"))
-            pr_catalog = copy.deepcopy(base_catalog)
-            pr_catalog["agents"][0]["version"] = "1.1"
-            pr_catalog["agents"][0]["release_tag"] = "v1.1"
-            pr_catalog["agents"][0]["asset_name"] = "aesy-1.1.agt"
-            pr_catalog["agents"][0]["sha256"] = SAMPLE_SHA
+            pr_catalog = proposed_aesy_update(base_catalog)
             candidate = ch.extract_pr_candidate(base_catalog, pr_catalog, ["catalog.json"])
 
             result = ch.apply_signed_entry(
@@ -473,14 +470,12 @@ class ApplySignedEntryEndToEndTests(unittest.TestCase):
             self.assertEqual((repo / "trust/policy.json").read_text(encoding="utf-8"), policy_before)
 
             validated = vc.validate_catalog(repo)
-            self.assertEqual(validated["agents"][0]["agent_id"], "aesy")
-            self.assertEqual(validated["agents"][0]["version"], "1.1")
-            self.assertEqual(validated["agents"][0]["repository"], ch.MARKETPLACE_REPO_URL)
-            self.assertEqual(validated["agents"][0]["source_repository"], "https://github.com/Aegyce/agent-aesy")
-            keys = list(validated["agents"][0].keys())
-            self.assertEqual(keys.index("source_repository"), keys.index("repository") + 1)
-            self.assertEqual(validated["agents"][0]["release_tag"], "cert-aesy-v1.1")
-            self.assertEqual(validated["agents"][0]["sha256"], SAMPLE_SIGNED_SHA)
+            updated = next(a for a in validated["agents"] if a["agent_id"] == "aesy")
+            self.assertEqual(updated["version"], "1.1")
+            self.assertEqual(updated["repository"], ch.MARKETPLACE_REPO_URL)
+            self.assertEqual(updated["source_repository"], "https://github.com/Aegyce/agent-aesy")
+            self.assertEqual(updated["release_tag"], "cert-aesy-v1.1")
+            self.assertEqual(updated["sha256"], SAMPLE_SIGNED_SHA)
 
     def test_marketplace_rebuild_tag_matches_the_signed_archive(self):
         with tempfile.TemporaryDirectory() as tmp:

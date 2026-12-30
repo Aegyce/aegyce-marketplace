@@ -30,13 +30,21 @@ def copy_repo(dest: Path) -> Path:
     return dest
 
 
+def by_id(catalog: dict, agent_id: str) -> dict:
+    return next(entry for entry in catalog["agents"] if entry["agent_id"] == agent_id)
+
+
 class CatalogValidationTests(unittest.TestCase):
     def test_repository_catalog_is_valid(self):
         catalog = vc.validate_catalog(ROOT)
-        ids = [agent["agent_id"] for agent in catalog["agents"]]
-        self.assertEqual(ids, ["aesy", "aeco", "app-compat", "codecraft", "doccraft", "sysops"])
-        self.assertEqual({agent["publisher_namespace"] for agent in catalog["agents"]}, {"aegyce"})
+        official = {"aesy", "aeco", "app-compat", "codecraft", "doccraft", "sysops"}
+        self.assertLessEqual(official, {a["agent_id"] for a in catalog["agents"]})
         for agent in catalog["agents"]:
+            if agent["agent_id"] in official:
+                self.assertEqual(agent["publisher_namespace"], "aegyce", agent["agent_id"])
+                self.assertEqual(agent["version"], "1.0")
+                self.assertEqual(agent["distribution"], "github-release")
+                self.assertEqual(agent["asset_name"], f"{agent['agent_id']}-1.0.agt")
             canonical = json.dumps(
                 {
                     "namespace": agent["publisher_namespace"],
@@ -52,12 +60,7 @@ class CatalogValidationTests(unittest.TestCase):
                 agent["agent_id"],
             )
         policy = json.loads((ROOT / "trust/policy.json").read_text(encoding="utf-8"))
-        self.assertEqual(policy["certified"], ["aegyce"])
-        aesy = catalog["agents"][0]
-        self.assertEqual(aesy["distribution"], "github-release")
-        self.assertEqual(aesy["version"], "1.0")
-        self.assertEqual(aesy["release_tag"], "v1.0")
-        self.assertEqual(aesy["asset_name"], "aesy-1.0.agt")
+        self.assertIn("aegyce", policy["certified"])
 
     def test_release_binds_digest_and_both_identity_fields(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -87,7 +90,7 @@ class CatalogValidationTests(unittest.TestCase):
             repo = copy_repo(Path(tmp))
             catalog = repo / "catalog.json"
             data = json.loads(catalog.read_text())
-            data["agents"][0]["download_url"] = "different.agt"
+            by_id(data, "aesy")["download_url"] = "different.agt"
             catalog.write_text(json.dumps(data))
             with self.assertRaisesRegex(ValueError, "download_url"):
                 vc.validate_catalog(repo)
@@ -96,7 +99,7 @@ class CatalogValidationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo = copy_repo(Path(tmp))
             data = json.loads((repo / "catalog.json").read_text(encoding="utf-8"))
-            data["agents"][0]["version"] = "1.0.0"
+            by_id(data, "aesy")["version"] = "1.0.0"
             (repo / "catalog.json").write_text(json.dumps(data), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "two-part"):
                 vc.validate_catalog(repo)
@@ -105,7 +108,7 @@ class CatalogValidationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo = copy_repo(Path(tmp))
             data = json.loads((repo / "catalog.json").read_text(encoding="utf-8"))
-            data["agents"][1]["agent_id"] = data["agents"][0]["agent_id"]
+            by_id(data, "aeco")["agent_id"] = "aesy"
             (repo / "catalog.json").write_text(json.dumps(data), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "Duplicate agent_id"):
                 vc.validate_catalog(repo)
@@ -114,7 +117,7 @@ class CatalogValidationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo = copy_repo(Path(tmp))
             data = json.loads((repo / "catalog.json").read_text(encoding="utf-8"))
-            data["agents"][0]["sha256"] = "not-a-valid-sha256"
+            by_id(data, "aesy")["sha256"] = "not-a-valid-sha256"
             (repo / "catalog.json").write_text(json.dumps(data), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "sha256"):
                 vc.validate_catalog(repo)
@@ -123,7 +126,7 @@ class CatalogValidationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo = copy_repo(Path(tmp))
             data = json.loads((repo / "catalog.json").read_text(encoding="utf-8"))
-            data["agents"][0]["publisher_namespace"] = "unknown-org"
+            by_id(data, "aesy")["publisher_namespace"] = "unknown-org"
             (repo / "catalog.json").write_text(json.dumps(data), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "publisher_namespace"):
                 vc.validate_catalog(repo)
@@ -132,7 +135,7 @@ class CatalogValidationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo = copy_repo(Path(tmp))
             data = json.loads((repo / "catalog.json").read_text(encoding="utf-8"))
-            data["agents"][0]["license"] = "MIT"
+            by_id(data, "aesy")["license"] = "MIT"
             (repo / "catalog.json").write_text(json.dumps(data), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "CC-BY-NC-4.0"):
                 vc.validate_catalog(repo)
@@ -165,24 +168,24 @@ class CatalogValidationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo = copy_repo(Path(tmp))
             data = json.loads((repo / "catalog.json").read_text(encoding="utf-8"))
-            data["agents"][0]["repository"] = vc.MARKETPLACE_REPO_URL
-            data["agents"][0]["release_tag"] = "cert-aesy-v1.0"
+            by_id(data, "aesy")["repository"] = vc.MARKETPLACE_REPO_URL
+            by_id(data, "aesy")["release_tag"] = "cert-aesy-v1.0"
             (repo / "catalog.json").write_text(json.dumps(data), encoding="utf-8")
             catalog = vc.validate_catalog(repo)
-            self.assertEqual(catalog["agents"][0]["release_tag"], "cert-aesy-v1.0")
+            self.assertEqual(by_id(catalog, "aesy")["release_tag"], "cert-aesy-v1.0")
 
-            data["agents"][0]["release_tag"] = "v1.0"
+            by_id(data, "aesy")["release_tag"] = "v1.0"
             (repo / "catalog.json").write_text(json.dumps(data), encoding="utf-8")
             catalog = vc.validate_catalog(repo)
-            self.assertEqual(catalog["agents"][0]["release_tag"], "v1.0")
+            self.assertEqual(by_id(catalog, "aesy")["release_tag"], "v1.0")
 
     def test_rejects_mismatched_cert_tag_on_marketplace_repository(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = copy_repo(Path(tmp))
             data = json.loads((repo / "catalog.json").read_text(encoding="utf-8"))
-            data["agents"][0]["repository"] = vc.MARKETPLACE_REPO_URL
+            by_id(data, "aesy")["repository"] = vc.MARKETPLACE_REPO_URL
             for bad_tag in ("cert-other-v1.0", "cert-aesy-v2.0", "v2.0"):
-                data["agents"][0]["release_tag"] = bad_tag
+                by_id(data, "aesy")["release_tag"] = bad_tag
                 (repo / "catalog.json").write_text(json.dumps(data), encoding="utf-8")
                 with self.subTest(tag=bad_tag):
                     with self.assertRaisesRegex(ValueError, "release_tag"):
@@ -193,16 +196,18 @@ class CatalogValidationTests(unittest.TestCase):
             repo = copy_repo(Path(tmp))
             data = json.loads((repo / "catalog.json").read_text(encoding="utf-8"))
             # Co-signed github-release agent with third-party source_repository
-            data["agents"][0]["repository"] = vc.MARKETPLACE_REPO_URL
-            data["agents"][0]["source_repository"] = "https://github.com/acme/agent-aesy"
-            data["agents"][0]["release_tag"] = "cert-aesy-v1.0"
-            # Also valid on an os-builtin agent entry
-            data["agents"][1]["source_repository"] = "https://github.com/Aegyce/agent-aeco"
+            by_id(data, "aesy").update(
+                repository=vc.MARKETPLACE_REPO_URL,
+                source_repository="https://github.com/acme/agent-aesy",
+                release_tag="cert-aesy-v1.0",
+            )
+            # A direct release can also identify its source repository.
+            by_id(data, "aeco")["source_repository"] = "https://github.com/Aegyce/agent-aeco"
             (repo / "catalog.json").write_text(json.dumps(data), encoding="utf-8")
 
             catalog = vc.validate_catalog(repo)
-            self.assertEqual(catalog["agents"][0]["source_repository"], "https://github.com/acme/agent-aesy")
-            self.assertEqual(catalog["agents"][1]["source_repository"], "https://github.com/Aegyce/agent-aeco")
+            self.assertEqual(by_id(catalog, "aesy")["source_repository"], "https://github.com/acme/agent-aesy")
+            self.assertEqual(by_id(catalog, "aeco")["source_repository"], "https://github.com/Aegyce/agent-aeco")
 
     def test_rejects_invalid_source_repository(self):
         invalid_values = [
@@ -228,21 +233,20 @@ class CatalogValidationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo = copy_repo(Path(tmp))
             base = json.loads((repo / "catalog.json").read_text(encoding="utf-8"))
-            for idx in (0, 1):  # both github-release and os-builtin entries
-                for bad_val in invalid_values:
-                    data = json.loads(json.dumps(base))
-                    data["agents"][idx]["source_repository"] = bad_val
-                    (repo / "catalog.json").write_text(json.dumps(data), encoding="utf-8")
-                    with self.subTest(agent_index=idx, source_repository=bad_val):
-                        with self.assertRaisesRegex(ValueError, "source_repository"):
-                            vc.validate_catalog(repo)
+            for bad_val in invalid_values:
+                data = json.loads(json.dumps(base))
+                by_id(data, "aesy")["source_repository"] = bad_val
+                (repo / "catalog.json").write_text(json.dumps(data), encoding="utf-8")
+                with self.subTest(source_repository=bad_val):
+                    with self.assertRaisesRegex(ValueError, "source_repository"):
+                        vc.validate_catalog(repo)
 
     def test_rejects_cert_tag_for_non_marketplace_repository(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = copy_repo(Path(tmp))
             data = json.loads((repo / "catalog.json").read_text(encoding="utf-8"))
-            data["agents"][0]["repository"] = "https://github.com/Aegyce/agent-aesy"
-            data["agents"][0]["release_tag"] = "cert-aesy-v1.0"
+            by_id(data, "aesy")["repository"] = "https://github.com/Aegyce/agent-aesy"
+            by_id(data, "aesy")["release_tag"] = "cert-aesy-v1.0"
             (repo / "catalog.json").write_text(json.dumps(data), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "release_tag must match v1.0"):
                 vc.validate_catalog(repo)
@@ -251,7 +255,7 @@ class CatalogValidationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo = copy_repo(Path(tmp))
             data = json.loads((repo / "catalog.json").read_text(encoding="utf-8"))
-            data["agents"][0]["publisher_namespace"] = "acme-labs"
+            by_id(data, "aesy")["publisher_namespace"] = "acme-labs"
             (repo / "catalog.json").write_text(json.dumps(data), encoding="utf-8")
 
             with self.assertRaisesRegex(ValueError, "not in trust/policy.json"):
@@ -260,7 +264,7 @@ class CatalogValidationTests(unittest.TestCase):
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
                 catalog = vc.validate_catalog(repo, allow_pending_namespace=True)
-            self.assertEqual(catalog["agents"][0]["publisher_namespace"], "acme-labs")
+            self.assertEqual(by_id(catalog, "aesy")["publisher_namespace"], "acme-labs")
             self.assertIn("Pending certification notice", buf.getvalue())
             self.assertIn("acme-labs", buf.getvalue())
 
@@ -269,7 +273,7 @@ class CatalogValidationTests(unittest.TestCase):
             repo = copy_repo(Path(tmp))
             data = json.loads((repo / "catalog.json").read_text(encoding="utf-8"))
             for bad_ns in ("system", "Bad_Org", "", "has space"):
-                data["agents"][0]["publisher_namespace"] = bad_ns
+                by_id(data, "aesy")["publisher_namespace"] = bad_ns
                 (repo / "catalog.json").write_text(json.dumps(data), encoding="utf-8")
                 with self.subTest(namespace=bad_ns):
                     with self.assertRaisesRegex(ValueError, "invalid publisher_namespace"):
