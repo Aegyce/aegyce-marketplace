@@ -38,6 +38,8 @@ agt verify --trust-dir trust/ aesy-1.0.agt
 - `agt inspect`直接读取`META-INF/descriptor.pb`与`META-INF/manifest.json`，不执行包内任何脚本。
 - `agt verify --trust-dir trust/`校验归档内全部文件哈希、`META-INF/descriptor.pb`一致性、RFC 5652 CMS签名、官方发布者根证书（`trust/publishers.pem`）、吊销列表（`trust/revocations.pem`）以及发布者信任策略（`trust/policy.json`）。
 
+`.agt`归档不设人为硬体积上限（条目或归档偏移达到`4 GiB`时自动按规范切换为ZIP64），同时继续强制执行路径穿越、符号链接、预编译二进制、密钥泄露与防ZIP炸弹膨胀比检查。凡归档体积超过`0.5 GiB`（`512 MiB` / `536,870,912`字节）的发布包，`agt inspect`/`verify`/`install`会显式展示超大型安装包风险提示与实际体积，且须在`catalog.json`中填写非空`large_package_reason`原因说明（亦可在`agent.toml`中声明）。
+
 完整`.agt`格式规范以及`init`/`pack`/`sign`/`verify`/`inspect`/`unpack`命令参考见[Aegyce/agt](https://github.com/Aegyce/agt)。
 
 ## 在Aegyce OS中安装

@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -297,6 +298,132 @@ class CatalogValidationTests(unittest.TestCase):
         )
         self.assertEqual(res_pending.returncode, 0, res_pending.stderr)
         self.assertIn("PR pending-namespace mode", res_pending.stdout)
+
+    def test_accepts_optional_size_bytes_and_large_package_reason_rules(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = copy_repo(Path(tmp))
+            base = json.loads((repo / "catalog.json").read_text(encoding="utf-8"))
+
+            # Small archive with size_bytes and no reason is valid.
+            data = json.loads(json.dumps(base))
+            by_id(data, "aesy")["size_bytes"] = 48 * 1024 * 1024
+            (repo / "catalog.json").write_text(json.dumps(data), encoding="utf-8")
+            validated = vc.validate_catalog(repo)
+            self.assertEqual(by_id(validated, "aesy")["size_bytes"], 48 * 1024 * 1024)
+
+            # Exactly 0.5 GiB (512 MiB) does not yet require large_package_reason.
+            data = json.loads(json.dumps(base))
+            by_id(data, "aesy")["size_bytes"] = vc.LARGE_ARCHIVE_WARN_BYTES
+            (repo / "catalog.json").write_text(json.dumps(data), encoding="utf-8")
+            vc.validate_catalog(repo)
+
+            # Strictly above 0.5 GiB with a clean large_package_reason is valid.
+            data = json.loads(json.dumps(base))
+            by_id(data, "aesy")["size_bytes"] = vc.LARGE_ARCHIVE_WARN_BYTES + 1
+            by_id(data, "aesy")["large_package_reason"] = (
+                "Bundles an offline SQLite reference corpus exceeding 0.5 GiB."
+            )
+            (repo / "catalog.json").write_text(json.dumps(data), encoding="utf-8")
+            validated = vc.validate_catalog(repo)
+            self.assertEqual(
+                by_id(validated, "aesy")["large_package_reason"],
+                "Bundles an offline SQLite reference corpus exceeding 0.5 GiB.",
+            )
+
+    def test_rejects_invalid_size_bytes_and_missing_or_dirty_large_package_reason(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = copy_repo(Path(tmp))
+            base = json.loads((repo / "catalog.json").read_text(encoding="utf-8"))
+
+            for bad_size in (-1, True, False, 1.5, "1024", None, []):
+                data = json.loads(json.dumps(base))
+                by_id(data, "aesy")["size_bytes"] = bad_size
+                (repo / "catalog.json").write_text(json.dumps(data), encoding="utf-8")
+                with self.subTest(size_bytes=bad_size):
+                    with self.assertRaisesRegex(ValueError, "size_bytes"):
+                        vc.validate_catalog(repo)
+
+            # > 0.5 GiB without large_package_reason must fail.
+            data = json.loads(json.dumps(base))
+            by_id(data, "aesy")["size_bytes"] = vc.LARGE_ARCHIVE_WARN_BYTES + 1
+            (repo / "catalog.json").write_text(json.dumps(data), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "large_package_reason"):
+                vc.validate_catalog(repo)
+
+            # Dirty large_package_reason values must fail.
+            for bad_reason in (
+                "",
+                "   ",
+                " leading space",
+                "trailing space ",
+                "has\x00nul",
+                "<script>alert(1)</script>",
+                "x" * 1025,
+                123,
+                None,
+            ):
+                data = json.loads(json.dumps(base))
+                by_id(data, "aesy")["size_bytes"] = vc.LARGE_ARCHIVE_WARN_BYTES + 10
+                by_id(data, "aesy")["large_package_reason"] = bad_reason
+                (repo / "catalog.json").write_text(json.dumps(data), encoding="utf-8")
+                with self.subTest(large_package_reason=bad_reason):
+                    with self.assertRaisesRegex(ValueError, "large_package_reason"):
+                        vc.validate_catalog(repo)
+
+    def test_release_validation_checks_size_bytes_and_unbounded_download(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "demo-1.0.agt"
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("META-INF/manifest.json", json.dumps({
+                    "source": {"namespace": "aegyce"}, "agent_source_id": "a" * 64,
+                }))
+            archive_bytes = path.read_bytes()
+            actual_size = path.stat().st_size
+            entry = dict(
+                agent_id="demo",
+                publisher_namespace="aegyce",
+                agent_source_id="a" * 64,
+                distribution="github-release",
+                repository="https://github.com/Aegyce/agent-demo",
+                release_tag="v1.0",
+                asset_name="demo-1.0.agt",
+                sha256=hashlib.sha256(archive_bytes).hexdigest(),
+                size_bytes=actual_size,
+            )
+            vc.validate_release(entry, path)
+            with self.assertRaisesRegex(ValueError, "size_bytes mismatch"):
+                vc.validate_release({**entry, "size_bytes": actual_size + 1}, path)
+
+            # Archive exceeding the large-package threshold requires large_package_reason.
+            with mock.patch.object(vc, "LARGE_ARCHIVE_WARN_BYTES", actual_size - 1):
+                with self.assertRaisesRegex(ValueError, "large_package_reason"):
+                    vc.validate_release(entry, path)
+                vc.validate_release(
+                    {**entry, "large_package_reason": "Bundles an offline reference corpus."},
+                    path,
+                )
+
+            # Observable check_releases curl invocation: enforces HTTPS without --max-filesize cap.
+            captured_cmds = []
+
+            def fake_run(cmd, check=False):
+                captured_cmds.append(list(cmd))
+                out_path = Path(cmd[cmd.index("-o") + 1])
+                out_path.write_bytes(archive_bytes)
+                return subprocess.CompletedProcess(cmd, 0)
+
+            with mock.patch.object(vc.subprocess, "run", side_effect=fake_run):
+                vc.check_releases({"agents": [entry]})
+            self.assertEqual(len(captured_cmds), 1)
+            curl_cmd = captured_cmds[0]
+            self.assertEqual(curl_cmd[0], "curl")
+            self.assertNotIn("--max-filesize", curl_cmd)
+            self.assertIn("--proto", curl_cmd)
+            self.assertIn("=https", curl_cmd)
+
+        wf_src = (ROOT / ".github/workflows/certify-and-sign.yml").read_text(encoding="utf-8")
+        self.assertNotIn("--max-filesize", wf_src)
+        self.assertIn("--signed-size-bytes", wf_src)
 
     def test_workflows_pin_full_40_hex_action_shas(self):
         wf_dir = ROOT / ".github/workflows"

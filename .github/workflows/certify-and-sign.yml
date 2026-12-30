@@ -172,7 +172,7 @@ jobs:
           ver="$("${AGT_BIN}" --version)"
           [[ "${ver}" == "agt 1.0" ]] || { echo "::error::Unexpected agt version: ${ver}"; exit 1; }
 
-          if ! curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --max-filesize 35000000 \
+          if ! curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 \
             "${ASSET_URL}" -o "${WORK}/submitted.agt" 2> "${WORK}/err.log"; then
             fail_prescreen "Failed to download submitted .agt from ${ASSET_URL}: $(cat "${WORK}/err.log")"
           fi
@@ -368,7 +368,7 @@ jobs:
             --expected-sha256 "${EXPECTED_SHA256}" \
             --release-tag "${CUSTOM_TAG}" >/dev/null
 
-          curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --max-filesize 35000000 \
+          curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 \
             "${ASSET_URL}" -o "${WORK}/submitted.agt"
 
           actual_sha256="$(sha256sum "${WORK}/submitted.agt" | awk '{print $1}')"
@@ -461,7 +461,9 @@ jobs:
             sha256sum "${ASSET_NAME}" > "${ASSET_NAME}.sha256"
           )
           signed_sha256="$(awk '{print $1}' "${OUT}/${ASSET_NAME}.sha256")"
+          signed_size_bytes="$(stat -c '%s' "${OUT}/${ASSET_NAME}")"
           echo "signed_sha256=${signed_sha256}" >> "${GITHUB_OUTPUT}"
+          echo "signed_size_bytes=${signed_size_bytes}" >> "${GITHUB_OUTPUT}"
 
       - name: Apply signed entry, verify full trust chain offline, and validate catalog
         if: steps.preflight.outputs.ready == 'true'
@@ -473,6 +475,7 @@ jobs:
           ASSET_NAME: ${{ steps.inspect.outputs.asset_name }}
           AGENT_SOURCE_ID: ${{ steps.inspect.outputs.agent_source_id }}
           SIGNED_SHA256: ${{ steps.sign.outputs.signed_sha256 }}
+          SIGNED_SIZE_BYTES: ${{ steps.sign.outputs.signed_size_bytes }}
         run: |
           set -euo pipefail
           WORK="${RUNNER_TEMP}/sign-work"
@@ -488,12 +491,17 @@ jobs:
               --release-tag "${RELEASE_TAG}" \
               --asset-name "${ASSET_NAME}" \
               --signed-sha256 "${SIGNED_SHA256}" \
+              --signed-size-bytes "${SIGNED_SIZE_BYTES}" \
               --agent-source-id "${AGENT_SOURCE_ID}" \
               --github-output "${GITHUB_OUTPUT}"
           else
-            # Manual releases have no catalog entry yet. Compare with the approved metadata.
+            # Manual releases have no catalog entry yet. Compare identity and capability metadata
+            # excluding archive_size/large_package_risk, which legitimately change when signing attaches CMS metadata.
             python3 scripts/certification_helper.py verify-archive-match \
-              --archive "${OUT}/${ASSET_NAME}" --inspect "${WORK}/inspect.json" | cmp - "${WORK}/archive-meta.json"
+              --archive "${OUT}/${ASSET_NAME}" --inspect "${WORK}/inspect.json" \
+              | jq -S 'del(.archive_size, .large_package_risk)' > "${WORK}/archive-meta-signed.json"
+            jq -S 'del(.archive_size, .large_package_risk)' "${WORK}/archive-meta.json" \
+              | cmp - "${WORK}/archive-meta-signed.json"
             echo "policy_updated=false" >> "${GITHUB_OUTPUT}"
           fi
 
@@ -541,6 +549,7 @@ jobs:
           ASSET_NAME: ${{ steps.inspect.outputs.asset_name }}
           RELEASE_TAG: ${{ steps.inspect.outputs.release_tag }}
           SIGNED_SHA256: ${{ steps.sign.outputs.signed_sha256 }}
+          SIGNED_SIZE_BYTES: ${{ steps.sign.outputs.signed_size_bytes }}
           CERTIFIED_NS: ${{ steps.verify_and_apply.outputs.certified_namespace }}
           POLICY_UPDATED: ${{ steps.verify_and_apply.outputs.policy_updated }}
           SUBMITTED_SHA256: ${{ needs.prepare.outputs.expected_sha256 }}
@@ -667,6 +676,7 @@ jobs:
               "release_tag": tag,
               "asset_name": os.environ["ASSET_NAME"],
               "sha256": os.environ["SIGNED_SHA256"],
+              "size_bytes": int(os.environ["SIGNED_SIZE_BYTES"]),
               "license": "CC-BY-NC-4.0",
               "summary": {
                   "en": "<fill bilingual English summary>",

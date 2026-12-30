@@ -45,7 +45,8 @@ Publish a GitHub Release tagged `v1.0` (matching the two-part `version` in `agen
 Fork `Aegyce/aegyce-marketplace` and open a Pull Request modifying **only** [`catalog.json`](../catalog.json) with **one** added or updated agent entry containing:
 
 - `agent_id`, `display_name`, `kind` (`general`, `collaboration`, or `domain`), two-part `version` (`"1.0"`), `format_version` (`"agt/1"`), `publisher_namespace` (new namespaces are supported; `system` is reserved), `python_version` (e.g., `"3.12"`), bilingual `summary` (`en` and `zh-CN`), `license` (`"CC-BY-NC-4.0"`), and `distribution: "github-release"`;
-- Source `repository` URL, immutable `release_tag` (`v1.0`), `asset_name` (`my-agent-1.0.agt`), and the submitted `.agt` `sha256` digest.
+- Source `repository` URL, immutable `release_tag` (`v1.0`), `asset_name` (`my-agent-1.0.agt`), and the submitted `.agt` `sha256` digest;
+- Optional `size_bytes` (non-negative integer) and `large_package_reason` (clean non-empty explanation string, **required** whenever `size_bytes > 536,870,912`, i.e., `> 0.5 GiB`, so reviewers and users see why the release is oversized).
 
 You can pre-check catalog schema and repository hygiene locally before pushing (use `--allow-pending-namespace` if your `publisher_namespace` is not yet in `trust/policy.json`):
 

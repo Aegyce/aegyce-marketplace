@@ -12,7 +12,14 @@ import sys
 import tempfile
 from urllib.parse import quote
 
-from certification_helper import MARKETPLACE_REPO_URL, archive_identity, release_tags
+from certification_helper import (
+    CTRL_CHAR_RE,
+    LARGE_ARCHIVE_WARN_BYTES,
+    MARKETPLACE_REPO_URL,
+    UNSAFE_HTML_RE,
+    archive_identity,
+    release_tags,
+)
 
 SCHEMA_VERSION = "aegyce-marketplace/1"
 AGENT_ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -232,6 +239,33 @@ def validate_catalog(root: Path, *, allow_pending_namespace: bool = False) -> di
             if source_id is not None and (not isinstance(source_id, str) or not HEX_SHA256_RE.fullmatch(source_id)):
                 raise ValueError(f"{agent_id}: agent_source_id must be a 64-character lowercase hex digest")
 
+        size_bytes = None
+        if "size_bytes" in entry:
+            raw_size = entry["size_bytes"]
+            if isinstance(raw_size, bool) or not isinstance(raw_size, int) or raw_size < 0:
+                raise ValueError(f"{agent_id}: size_bytes must be a non-negative integer, got {raw_size!r}")
+            size_bytes = raw_size
+
+        has_large_reason = "large_package_reason" in entry
+        if has_large_reason:
+            raw_reason = entry["large_package_reason"]
+            if (
+                not isinstance(raw_reason, str)
+                or not raw_reason.strip()
+                or raw_reason != raw_reason.strip()
+                or len(raw_reason) > 1024
+                or CTRL_CHAR_RE.search(raw_reason)
+                or UNSAFE_HTML_RE.search(raw_reason)
+            ):
+                raise ValueError(
+                    f"{agent_id}: large_package_reason must be a clean non-empty string (<= 1024 chars)"
+                )
+        if size_bytes is not None and size_bytes > LARGE_ARCHIVE_WARN_BYTES and not has_large_reason:
+            raise ValueError(
+                f"{agent_id}: size_bytes ({size_bytes}) exceeds 0.5 GiB ({LARGE_ARCHIVE_WARN_BYTES} bytes) "
+                "and requires a non-empty large_package_reason"
+            )
+
     validate_hygiene(root)
     return catalog
 
@@ -240,6 +274,17 @@ def validate_release(entry: dict, path: Path) -> None:
     with path.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != entry["sha256"]:
             raise ValueError(f"{entry['agent_id']}: archive SHA-256 mismatch")
+    actual_size = path.stat().st_size
+    if "size_bytes" in entry and entry["size_bytes"] != actual_size:
+        raise ValueError(
+            f"{entry['agent_id']}: archive size_bytes mismatch "
+            f"(catalog={entry['size_bytes']}, actual={actual_size})"
+        )
+    if actual_size > LARGE_ARCHIVE_WARN_BYTES and not entry.get("large_package_reason"):
+        raise ValueError(
+            f"{entry['agent_id']}: archive exceeds 0.5 GiB ({actual_size} bytes) "
+            "and requires a non-empty large_package_reason"
+        )
     namespace, source_id = archive_identity(path)
     mismatches = [key for key, value in (("publisher_namespace", namespace), ("agent_source_id", source_id))
                   if entry.get(key) != value]
@@ -254,8 +299,26 @@ def check_releases(catalog: dict) -> None:
             if entry["distribution"] != "github-release":
                 continue
             url = f"{entry['repository']}/releases/download/{entry['release_tag']}/{quote(entry['asset_name'])}"
-            subprocess.run(["curl", "-fsSL", "--proto", "=https", "--proto-redir", "=https",
-                            "--max-filesize", "35000000", "--max-time", "40", "-o", str(path), url], check=True)
+            subprocess.run(
+                [
+                    "curl",
+                    "-fsSL",
+                    "--proto",
+                    "=https",
+                    "--proto-redir",
+                    "=https",
+                    "--connect-timeout",
+                    "15",
+                    "--speed-limit",
+                    "1024",
+                    "--speed-time",
+                    "40",
+                    "-o",
+                    str(path),
+                    url,
+                ],
+                check=True,
+            )
             validate_release(entry, path)
 
 

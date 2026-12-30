@@ -38,6 +38,8 @@ agt verify --trust-dir trust/ aesy-1.0.agt
 - `agt inspect` reads `META-INF/descriptor.pb` and `META-INF/manifest.json` directly without executing any package code.
 - `agt verify --trust-dir trust/` verifies archive entry hashes, `META-INF/descriptor.pb` equivalence, the RFC 5652 CMS signature, the publisher CA certificate (`trust/publishers.pem`), the revocation list (`trust/revocations.pem`), and the certified publisher policy (`trust/policy.json`).
 
+`.agt` archives do not enforce an artificial hard size ceiling (deterministic ZIP 2.0 automatically upgrades to ZIP64 when an entry or offset reaches `4 GiB`), while keeping path traversal, symlink, binary, secret, and ZIP-bomb expansion-ratio guards active. Any release archive exceeding `0.5 GiB` (`512 MiB` / `536,870,912` bytes) triggers a large-package risk disclosure in `agt inspect`/`verify`/`install` and requires a non-empty `large_package_reason` explanation in `catalog.json` (and may also declare `large_package_reason` in `agent.toml`).
+
 For the full `.agt` specification and `init`/`pack`/`sign`/`verify`/`inspect`/`unpack` CLI reference, see [Aegyce/agt](https://github.com/Aegyce/agt).
 
 ## Installing in Aegyce OS

@@ -14,6 +14,7 @@ import zipfile
 SCHEMA_VERSION = "aegyce-marketplace/1"
 MARKETPLACE_REPO_URL = "https://github.com/Aegyce/aegyce-marketplace"
 PRESCREEN_MARKER = "<!-- aegyce-certify-prescreen -->"
+LARGE_ARCHIVE_WARN_BYTES = 512 * 1024 * 1024
 
 AGENT_ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 TWO_PART_VERSION_RE = re.compile(r"^\d+\.\d+$")
@@ -42,7 +43,12 @@ REQUIRED_CANDIDATE_KEYS = {
     "license",
     "summary",
 }
-ALLOWED_CANDIDATE_KEYS = REQUIRED_CANDIDATE_KEYS | {"agent_source_id", "source_repository"}
+ALLOWED_CANDIDATE_KEYS = REQUIRED_CANDIDATE_KEYS | {
+    "agent_source_id",
+    "source_repository",
+    "size_bytes",
+    "large_package_reason",
+}
 
 
 def _is_valid_github_repo_url(value: object) -> bool:
@@ -241,6 +247,26 @@ def extract_pr_candidate(base_catalog: dict, pr_catalog: dict, changed_files: li
     if source_id is not None and (not isinstance(source_id, str) or not HEX_SHA256_RE.fullmatch(source_id)):
         raise ValueError(f"{agent_id}: agent_source_id must be a 64-character lowercase hex digest")
 
+    size_bytes = None
+    if "size_bytes" in entry:
+        raw_size = entry["size_bytes"]
+        if isinstance(raw_size, bool) or not isinstance(raw_size, int) or raw_size < 0:
+            raise ValueError(f"{agent_id}: size_bytes must be a non-negative integer, got {raw_size!r}")
+        size_bytes = raw_size
+
+    large_package_reason = None
+    if "large_package_reason" in entry:
+        raw_reason = entry["large_package_reason"]
+        checked = _check_safe_text(raw_reason, f"{agent_id}.large_package_reason", max_len=1024)
+        if checked != checked.strip():
+            raise ValueError(f"{agent_id}: large_package_reason must not have leading or trailing whitespace")
+        large_package_reason = checked
+    if size_bytes is not None and size_bytes > LARGE_ARCHIVE_WARN_BYTES and large_package_reason is None:
+        raise ValueError(
+            f"{agent_id}: size_bytes ({size_bytes}) exceeds 0.5 GiB ({LARGE_ARCHIVE_WARN_BYTES} bytes) "
+            "and requires a non-empty large_package_reason"
+        )
+
     if entry.get("license") != "CC-BY-NC-4.0":
         raise ValueError(f"{agent_id}: license must be 'CC-BY-NC-4.0'")
 
@@ -281,6 +307,10 @@ def extract_pr_candidate(base_catalog: dict, pr_catalog: dict, changed_files: li
         result["previous_repository"] = prev.get("repository")
     if source_id is not None:
         result["agent_source_id"] = source_id
+    if size_bytes is not None:
+        result["size_bytes"] = size_bytes
+    if large_package_reason is not None:
+        result["large_package_reason"] = large_package_reason
     return result
 
 
@@ -336,6 +366,13 @@ def verify_archive_match(archive_path: Path, inspect_data: dict, candidate: dict
     if source_namespace == "system":
         raise ValueError("Reserved namespace 'system' is not allowed")
 
+    archive_size = archive_path.stat().st_size
+    large_package_risk = archive_size > LARGE_ARCHIVE_WARN_BYTES
+    inspect_reason = inspect_data.get("large_package_reason")
+    if inspect_reason is not None:
+        inspect_reason = _check_safe_text(inspect_reason, "inspect.large_package_reason", max_len=1024)
+    resolved_reason = inspect_reason
+
     if candidate is not None:
         if not isinstance(candidate, dict):
             raise ValueError("Candidate metadata must be a JSON object")
@@ -354,10 +391,22 @@ def verify_archive_match(archive_path: Path, inspect_data: dict, candidate: dict
         cand_source_id = candidate.get("agent_source_id")
         if cand_source_id is not None and agent_source_id != cand_source_id:
             mismatches.append(f"agent_source_id: archive={agent_source_id!r} != PR={cand_source_id!r}")
+        cand_size = candidate.get("size_bytes")
+        if cand_size is not None and archive_size != cand_size:
+            mismatches.append(f"size_bytes: archive={archive_size!r} != PR={cand_size!r}")
         if mismatches:
             raise ValueError("Archive metadata does not match PR catalog.json: " + "; ".join(mismatches))
+        cand_reason = candidate.get("large_package_reason")
+        if cand_reason is not None:
+            resolved_reason = _check_safe_text(cand_reason, "candidate.large_package_reason", max_len=1024)
 
-    return {
+    if large_package_risk and not resolved_reason:
+        raise ValueError(
+            f"Archive size ({archive_size} bytes) exceeds 0.5 GiB ({LARGE_ARCHIVE_WARN_BYTES} bytes) "
+            "and requires a non-empty large_package_reason"
+        )
+
+    meta = {
         "agent_id": agent_id,
         "display_name": display_name,
         "kind": kind,
@@ -367,6 +416,8 @@ def verify_archive_match(archive_path: Path, inspect_data: dict, candidate: dict
         "python_minor": python_minor,
         "agent_source_id": agent_source_id,
         "asset_name": f"{agent_id}-{agent_version}.agt",
+        "archive_size": archive_size,
+        "large_package_risk": large_package_risk,
         "permissions": list(inspect_data.get("permissions") or []),
         "skills": list(inspect_data.get("skills") or []),
         "tools": list(inspect_data.get("tools") or []),
@@ -375,6 +426,9 @@ def verify_archive_match(archive_path: Path, inspect_data: dict, candidate: dict
         "signature_status": str(inspect_data.get("signature_status") or "unknown"),
         "entry_count": int(inspect_data.get("entry_count") or 0),
     }
+    if resolved_reason is not None:
+        meta["large_package_reason"] = resolved_reason
+    return meta
 
 
 def render_prescreen_comment(
@@ -447,6 +501,24 @@ def render_prescreen_comment(
     else:
         change_desc = f"`{_escape_md_cell(change_type)}`"
 
+    archive_size = (
+        (archive_meta or {}).get("archive_size")
+        if (archive_meta or {}).get("archive_size") is not None
+        else inspect_data.get("archive_size")
+    )
+    if archive_size is None:
+        archive_size = candidate.get("size_bytes")
+    large_package_risk = (
+        isinstance(archive_size, int)
+        and not isinstance(archive_size, bool)
+        and archive_size > LARGE_ARCHIVE_WARN_BYTES
+    )
+    large_package_reason = (
+        candidate.get("large_package_reason")
+        or (archive_meta or {}).get("large_package_reason")
+        or inspect_data.get("large_package_reason")
+    )
+
     lines = [
         PRESCREEN_MARKER,
         "## Aegyce Official Certification Pre-Screen Passed",
@@ -455,40 +527,65 @@ def render_prescreen_comment(
         "Signing is pinned strictly to commit "
         f"`{pr_head_sha}` — any new push invalidates this run and requires re-approval.",
         "",
-        "### Agent Submission Summary",
-        "",
-        "| Field | Value |",
-        "| --- | --- |",
-        f"| **Change Type** | {change_desc} |",
-        f"| **Agent ID** | `{_escape_md_cell(candidate['agent_id'])}` |",
-        f"| **Display Name** | {_escape_md_cell(candidate['display_name'])} |",
-        f"| **Kind / Version** | `{_escape_md_cell(candidate['kind'])}` / `{_escape_md_cell(candidate['version'])}` (`agt/1`) |",
-        f"| **Publisher Namespace** | {ns_status} |",
-        f"| **Python Runtime** | `{_escape_md_cell(candidate['python_version'])}` |",
-        f"| **License** | `{_escape_md_cell(candidate['license'])}` |",
-        f"| **Submitted Asset URL** | `{_escape_md_cell(candidate['asset_url'])}` |",
-        f"| **Expected SHA-256** | `{_escape_md_cell(candidate['expected_sha256'])}` |",
-        f"| **Agent Source ID** | `{_escape_md_cell(str(agent_source_id))}` |",
-        f"| **Target Certified Tag** | `{_escape_md_cell(candidate['suggested_release_tag'])}` |",
-        f"| **Archive Status** | `{sig_status}` ({entry_count if entry_count is not None else '?'} payload entries) |",
-        "",
-        "### `agt inspect` Capability & Permissions Summary",
-        "",
-        f"- **Permissions**: {fmt_list(permissions)}",
-        f"- **Skills**: {fmt_list(skills)}",
-        f"- **Tools**: {fmt_list(tools)}",
-        f"- **MCP Servers**: {fmt_list(mcp_servers)}",
-        f"- **Hooks**: {fmt_list(hooks)}",
-        "",
-        "### Next Step for Maintainers (1-Click Approval)",
-        "",
-        f"1. Review the PR diff, declared `[permissions]`, and archive contents pinned to `{pr_head_sha}`.",
-        f"2. Open the [**Certify and Official Co-Sign Actions Run**]({run_url}) and click **Review deployments → `official-signing` → Approve and deploy**.",
-        "3. Upon approval, the workflow verifies the PR is still open and pinned to this exact commit, co-signs with an ephemeral Ed25519 leaf cert via the Intermediate Co-Signing CA, verifies the full chain offline against `trust/`, publishes the immutable Release, updates `catalog.json`"
-        + (" and `trust/policy.json`" if is_new_namespace else "")
-        + " on `main`, closes this PR, and automatically syncs `https://marketplace.aegyce.com/catalog.json`.",
-        "",
     ]
+    if large_package_risk:
+        mib = archive_size / (1024 * 1024)
+        reason_disp = _escape_md_cell(str(large_package_reason or "(not provided)"))
+        lines.extend(
+            [
+                f"> **Large Package Risk (>0.5 GiB)**: This `.agt` archive is **{mib:.2f} MiB** (`{archive_size}` bytes). "
+                f"Publisher explanation: {reason_disp}",
+                "",
+            ]
+        )
+    lines.extend(
+        [
+            "### Agent Submission Summary",
+            "",
+            "| Field | Value |",
+            "| --- | --- |",
+            f"| **Change Type** | {change_desc} |",
+            f"| **Agent ID** | `{_escape_md_cell(candidate['agent_id'])}` |",
+            f"| **Display Name** | {_escape_md_cell(candidate['display_name'])} |",
+            f"| **Kind / Version** | `{_escape_md_cell(candidate['kind'])}` / `{_escape_md_cell(candidate['version'])}` (`agt/1`) |",
+            f"| **Publisher Namespace** | {ns_status} |",
+            f"| **Python Runtime** | `{_escape_md_cell(candidate['python_version'])}` |",
+            f"| **License** | `{_escape_md_cell(candidate['license'])}` |",
+            f"| **Submitted Asset URL** | `{_escape_md_cell(candidate['asset_url'])}` |",
+            f"| **Expected SHA-256** | `{_escape_md_cell(candidate['expected_sha256'])}` |",
+            f"| **Agent Source ID** | `{_escape_md_cell(str(agent_source_id))}` |",
+            f"| **Target Certified Tag** | `{_escape_md_cell(candidate['suggested_release_tag'])}` |",
+            f"| **Archive Status** | `{sig_status}` ({entry_count if entry_count is not None else '?'} payload entries) |",
+        ]
+    )
+    if isinstance(archive_size, int) and not isinstance(archive_size, bool):
+        size_label = f"`{archive_size}` bytes ({archive_size / (1024 * 1024):.2f} MiB)"
+        if large_package_risk:
+            size_label += " — **Large package risk (>0.5 GiB)**"
+        lines.append(f"| **Archive Size** | {size_label} |")
+    if large_package_reason:
+        lines.append(f"| **Large Package Reason** | {_escape_md_cell(str(large_package_reason))} |")
+    lines.extend(
+        [
+            "",
+            "### `agt inspect` Capability & Permissions Summary",
+            "",
+            f"- **Permissions**: {fmt_list(permissions)}",
+            f"- **Skills**: {fmt_list(skills)}",
+            f"- **Tools**: {fmt_list(tools)}",
+            f"- **MCP Servers**: {fmt_list(mcp_servers)}",
+            f"- **Hooks**: {fmt_list(hooks)}",
+            "",
+            "### Next Step for Maintainers (1-Click Approval)",
+            "",
+            f"1. Review the PR diff, declared `[permissions]`, and archive contents pinned to `{pr_head_sha}`.",
+            f"2. Open the [**Certify and Official Co-Sign Actions Run**]({run_url}) and click **Review deployments → `official-signing` → Approve and deploy**.",
+            "3. Upon approval, the workflow verifies the PR is still open and pinned to this exact commit, co-signs with an ephemeral Ed25519 leaf cert via the Intermediate Co-Signing CA, verifies the full chain offline against `trust/`, publishes the immutable Release, updates `catalog.json`"
+            + (" and `trust/policy.json`" if is_new_namespace else "")
+            + " on `main`, closes this PR, and automatically syncs `https://marketplace.aegyce.com/catalog.json`.",
+            "",
+        ]
+    )
     return "\n".join(lines)
 
 
@@ -510,6 +607,7 @@ def apply_signed_entry(
     asset_name: str,
     signed_sha256: str,
     agent_source_id: str,
+    signed_size_bytes: int | None = None,
 ) -> dict:
     if not _is_valid_github_repo_url(repository):
         raise ValueError(f"Invalid target repository URL: {repository!r}")
@@ -591,11 +689,40 @@ def apply_signed_entry(
     }
     if source_repo is not None and source_repo != repository:
         signed_entry["source_repository"] = source_repo
+    resolved_size_bytes = signed_size_bytes if signed_size_bytes is not None else candidate.get("size_bytes")
+    if resolved_size_bytes is not None:
+        if isinstance(resolved_size_bytes, bool) or not isinstance(resolved_size_bytes, int) or resolved_size_bytes < 0:
+            raise ValueError(f"Invalid size_bytes: {resolved_size_bytes!r}")
+    resolved_large_reason = candidate.get("large_package_reason")
+    if resolved_large_reason is not None:
+        resolved_large_reason = _check_safe_text(
+            resolved_large_reason, "candidate.large_package_reason", max_len=1024
+        )
+        if resolved_large_reason != resolved_large_reason.strip():
+            raise ValueError("candidate.large_package_reason must not have leading or trailing whitespace")
+    if (
+        resolved_size_bytes is not None
+        and resolved_size_bytes > LARGE_ARCHIVE_WARN_BYTES
+        and resolved_large_reason is None
+    ):
+        raise ValueError(
+            f"size_bytes ({resolved_size_bytes}) exceeds 0.5 GiB ({LARGE_ARCHIVE_WARN_BYTES} bytes) "
+            "and requires a non-empty large_package_reason"
+        )
+
     signed_entry.update(
         {
             "release_tag": release_tag,
             "asset_name": asset_name,
             "sha256": signed_sha256,
+        }
+    )
+    if resolved_size_bytes is not None:
+        signed_entry["size_bytes"] = resolved_size_bytes
+    if resolved_large_reason is not None:
+        signed_entry["large_package_reason"] = resolved_large_reason
+    signed_entry.update(
+        {
             "license": license_id,
             "summary": {
                 "en": summary_en,
@@ -630,6 +757,10 @@ def apply_signed_entry(
     }
     if "source_repository" in signed_entry:
         summary_result["source_repository"] = signed_entry["source_repository"]
+    if "size_bytes" in signed_entry:
+        summary_result["size_bytes"] = signed_entry["size_bytes"]
+    if "large_package_reason" in signed_entry:
+        summary_result["large_package_reason"] = signed_entry["large_package_reason"]
     return summary_result
 
 
@@ -717,6 +848,7 @@ def _cmd_apply_signed_entry(args: argparse.Namespace) -> int:
         asset_name=args.asset_name,
         signed_sha256=args.signed_sha256,
         agent_source_id=args.agent_source_id,
+        signed_size_bytes=args.signed_size_bytes,
     )
     if args.github_output:
         write_github_output(
@@ -774,6 +906,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_apply.add_argument("--asset-name", required=True)
     p_apply.add_argument("--signed-sha256", required=True)
     p_apply.add_argument("--agent-source-id", required=True)
+    p_apply.add_argument("--signed-size-bytes", type=int)
     p_apply.add_argument("--github-output")
     p_apply.set_defaults(func=_cmd_apply_signed_entry)
 

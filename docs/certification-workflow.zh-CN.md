@@ -45,7 +45,8 @@ sha256sum my-agent-1.0.agt > my-agent-1.0.agt.sha256
 Fork `Aegyce/aegyce-marketplace`并提交**仅修改[`catalog.json`](../catalog.json)单条智能体记录**的Pull Request，包含以下字段：
 
 - `agent_id`、`display_name`、`kind`（`general`、`collaboration`或`domain`）、两位版本号`version`（`"1.0"`）、`format_version`（`"agt/1"`）、`publisher_namespace`（支持新命名空间，`system`为保留名）、`python_version`（如`"3.12"`）、中英双语`summary`（`en`与`zh-CN`）、`license`（`"CC-BY-NC-4.0"`）以及`distribution: "github-release"`；
-- 源码仓库地址`repository`、发布标签`release_tag`（`v1.0`）、资产文件名`asset_name`（`my-agent-1.0.agt`）及该`.agt`文件的`sha256`摘要。
+- 源码仓库地址`repository`、发布标签`release_tag`（`v1.0`）、资产文件名`asset_name`（`my-agent-1.0.agt`）及该`.agt`文件的`sha256`摘要；
+- 可选`size_bytes`（非负整数）与`large_package_reason`（非空原因说明；当`size_bytes > 536,870,912`即大于`0.5 GiB`时**必填**，用于审核与安装风险提示）。
 
 推送分支前可在本地运行目录校验脚本（若`publisher_namespace`尚未列入`trust/policy.json`，附加`--allow-pending-namespace`）：
 

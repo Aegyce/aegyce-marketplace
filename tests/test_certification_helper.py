@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -552,6 +553,76 @@ class ApplySignedEntryEndToEndTests(unittest.TestCase):
                     signed_sha256=SAMPLE_SIGNED_SHA,
                     agent_source_id=SAMPLE_SOURCE_ID,
                 )
+
+    def test_large_package_candidate_prescreen_comment_and_apply_signed_entry(self):
+        base_catalog = json.loads((ROOT / "catalog.json").read_text(encoding="utf-8"))
+        large_size = ch.LARGE_ARCHIVE_WARN_BYTES + 128 * 1024 * 1024
+        reason = "Bundles an offline reference database exceeding 0.5 GiB."
+
+        # Missing large_package_reason when size_bytes > 0.5 GiB is rejected.
+        pr_missing = copy.deepcopy(base_catalog)
+        pr_missing["agents"].append(make_new_entry(size_bytes=large_size))
+        with self.assertRaisesRegex(ValueError, "large_package_reason"):
+            ch.extract_pr_candidate(base_catalog, pr_missing, ["catalog.json"])
+
+        # With size_bytes and large_package_reason, extraction, comment, and apply all succeed.
+        pr_valid = copy.deepcopy(base_catalog)
+        pr_valid["agents"].append(make_new_entry(size_bytes=large_size, large_package_reason=reason))
+        cand = ch.extract_pr_candidate(base_catalog, pr_valid, ["catalog.json"])
+        self.assertEqual(cand["size_bytes"], large_size)
+        self.assertEqual(cand["large_package_reason"], reason)
+
+        comment = ch.render_prescreen_comment(
+            pr_head_sha=SAMPLE_HEAD_SHA,
+            run_url=SAMPLE_RUN_URL,
+            candidate=cand,
+            inspect_data=make_inspect_payload(archive_size=large_size, large_package_reason=reason),
+            archive_meta={"agent_source_id": SAMPLE_SOURCE_ID, "archive_size": large_size, "large_package_reason": reason},
+            trust_policy={"certified": ["aegyce"], "revoked_keys": []},
+        )
+        self.assertIn("Large Package Risk (>0.5 GiB)", comment)
+        self.assertIn(reason, comment)
+        self.assertIn(str(large_size), comment)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            agt_path = write_synthetic_agt(Path(tmp) / "acme-lint-1.0.agt")
+            actual_size = agt_path.stat().st_size
+            with self.assertRaisesRegex(ValueError, "size_bytes"):
+                ch.verify_archive_match(
+                    agt_path,
+                    make_inspect_payload(),
+                    candidate=make_new_entry(size_bytes=actual_size + 1),
+                )
+            with mock.patch.object(ch, "LARGE_ARCHIVE_WARN_BYTES", actual_size - 1):
+                with self.assertRaisesRegex(ValueError, "large_package_reason"):
+                    ch.verify_archive_match(agt_path, make_inspect_payload())
+                large_meta = ch.verify_archive_match(
+                    agt_path,
+                    make_inspect_payload(large_package_reason=reason),
+                )
+                self.assertTrue(large_meta["large_package_risk"])
+                self.assertEqual(large_meta["large_package_reason"], reason)
+
+            repo_dir = Path(tmp) / "repo"
+            repo_dir.mkdir()
+            repo = copy_repo(repo_dir)
+            result = ch.apply_signed_entry(
+                repo / "catalog.json",
+                repo / "trust/policy.json",
+                cand,
+                repository=ch.MARKETPLACE_REPO_URL,
+                release_tag="cert-acme-lint-v1.0",
+                asset_name="acme-lint-1.0.agt",
+                signed_sha256=SAMPLE_SIGNED_SHA,
+                agent_source_id=SAMPLE_SOURCE_ID,
+                signed_size_bytes=large_size + 512,
+            )
+            self.assertEqual(result["size_bytes"], large_size + 512)
+            self.assertEqual(result["large_package_reason"], reason)
+            validated = vc.validate_catalog(repo)
+            entry = next(a for a in validated["agents"] if a["agent_id"] == "acme-lint")
+            self.assertEqual(entry["size_bytes"], large_size + 512)
+            self.assertEqual(entry["large_package_reason"], reason)
 
     def test_validate_manual_inputs(self):
         ok = ch.validate_manual_inputs("https://github.com/acme/repo/releases/download/v1.0/a-1.0.agt", SAMPLE_SHA, "cert-a-v1.0")
