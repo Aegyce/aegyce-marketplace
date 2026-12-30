@@ -2,7 +2,7 @@
 
 [![简体中文（当前）](https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-8C2F39?style=flat-square)](README.zh-CN.md) [![English (available)](https://img.shields.io/badge/English-555555?style=flat-square)](README.md)
 
-**Aegyce Marketplace**是[Aegyce OS](https://github.com/Aegyce/Aegyce)（[aegyce.com](https://aegyce.com)）的官方**`.agt`**智能体目录、认证Pull Request受理与官方CA代签入口、Release摘要锁定索引及公开信任根/吊销列表仓库。认证条目合入`catalog.json`后会自动同步至`https://marketplace.aegyce.com/catalog.json`。本仓库同时提供在其他AI工具中复用`.agt`智能体包的通用指南。
+**Aegyce Marketplace**是[Aegyce OS](https://github.com/Aegyce/Aegyce)（[aegyce.com](https://aegyce.com)）的官方**`.agt`**智能体目录、Release摘要锁定索引及公开信任根/吊销列表仓库，为[`https://marketplace.aegyce.com/catalog.json`](https://marketplace.aegyce.com/catalog.json)提供数据支持，同时提供`.agt`封装格式、开发者中心上架及跨AI工具复用指南。
 
 ## 官方`.agt`智能体目录（`1.0`）
 
@@ -13,13 +13,13 @@
 | `aesy` | Aesy | `general` | `1.0` | `3.12` | [GitHub Release `v1.0`](https://github.com/Aegyce/agent-aesy/releases/tag/v1.0)（`aesy-1.0.agt`） | 本机非跨系统场景下的内置通用智能体，处理日常分析、公文起草、只读系统检查、网页检索、工作区编程与Python执行等任务。 |
 | `aeco` | Aeco | `collaboration` | `1.0` | `3.12` | [GitHub Release `v1.0`](https://github.com/Aegyce/agent-aeco/releases/tag/v1.0)（`aeco-1.0.agt`） | 跨系统场景下的本机内置通用智能体，负责跨主机协作与任务委派。 |
 | `app-compat` | AppCompat | `domain` | `1.0` | `3.12` | [GitHub Release `cert-app-compat-v1.0-cca4e45a3868`](https://github.com/Aegyce/aegyce-marketplace/releases/tag/cert-app-compat-v1.0-cca4e45a3868)（`app-compat-1.0.agt`） | 诊断应用程序在当前Aegyce OS运行所需的动态库、解释器与依赖条件，并生成可验证的运行环境适配方案。 |
-| `codecraft` | CodeCraft | `domain` | `1.0` | `3.12` | [GitHub Release `v1.0`](https://github.com/Aegyce/agent-codecraft/releases/tag/v1.0)（`codecraft-1.0.agt`） | 在隔离工作区内完成代码仓库分析、功能开发、测试调试与代码审查。 |
-| `doccraft` | DocCraft | `domain` | `1.0` | `3.12` | [GitHub Release `v1.0`](https://github.com/Aegyce/agent-doccraft/releases/tag/v1.0)（`doccraft-1.0.agt`） | 在工作区内起草、审校与整理技术文档、GB/T 9704—2012公文及交付报告。 |
+| `codecraft` | CodeCraft | `domain` | `1.0` | `3.12` | [GitHub Release `v1.0`](https://github.com/Aegyce/agent-codecraft/releases/tag/v1.0)（`codecraft-1.0.agt`） | 在隔离工作区内完成代码仓库分析、功能开发、测试调试与代码复核。 |
+| `doccraft` | DocCraft | `domain` | `1.0` | `3.12` | [GitHub Release `v1.0`](https://github.com/Aegyce/agent-doccraft/releases/tag/v1.0)（`doccraft-1.0.agt`） | 在工作区内起草、核校与整理技术文档、GB/T 9704—2012公文及交付报告。 |
 | `sysops` | SysOps | `domain` | `1.0` | `3.12` | [GitHub Release `v1.0`](https://github.com/Aegyce/agent-sysops/releases/tag/v1.0)（`sysops-1.0.agt`） | 分析系统健康指标、预测容量趋势、排查故障，并按权限边界执行可回滚修复。 |
 
 ## 安装与校验
 
-使用独立的[`agt`](https://github.com/Aegyce/agt)命令行工具（`1.0`）可直接检索、安装与管理官方认证智能体：
+使用独立的[`agt`](https://github.com/Aegyce/agt)命令行工具可直接检索、安装与管理官方认证智能体：
 
 ```bash
 agt search
@@ -33,7 +33,7 @@ agt remove aesy
 
 ### 离线校验与手动解包
 
-如需在离线环境核验或手动审查，可从对应智能体仓库的GitHub Releases下载已签名的`.agt`包与`.sha256`校验文件（例如[`Aegyce/agent-aesy` Releases](https://github.com/Aegyce/agent-aesy/releases)），对照[`trust/`](trust/)公开信任目录执行校验与解包：
+如需在离线环境核验或手动检查，可从对应智能体仓库的GitHub Releases下载已签名的`.agt`包与`.sha256`校验文件（例如[`Aegyce/agent-aesy` Releases](https://github.com/Aegyce/agent-aesy/releases)），对照[`trust/`](trust/)公开信任目录执行校验与解包：
 
 ```bash
 sha256sum -c aesy-1.0.agt.sha256
@@ -42,28 +42,24 @@ agt inspect aesy-1.0.agt
 agt unpack aesy-1.0.agt --output ./aesy-bundle
 ```
 
-官方认证包会离线对照内置官方根证书自动完成校验；社区或自签包会明确标注为未认证，在Aegyce OS中须本机管理员密码确认后才可导入。
+官方认证包会离线对照内置官方根证书自动完成校验；未签名或本地自签包会明确标注为未认证，在Aegyce OS中须本机管理员密码确认后才可导入。
 
-## 提交智能体申请官方认证
+## 向Aegyce市场提交上架
 
-开发者申请官方认证上架时**无需自备证书**：
+开发者提交智能体上架**无需自备证书**：
 
-1. 使用`agt init`与`agt pack`在本地打包并检查完整性，随后在源码仓库发布包含不可变`.agt`文件与`.sha256`校验文件的GitHub Release。
-2. 向`Aegyce/aegyce-marketplace`提交仅修改`catalog.json`单条记录的Pull Request。
-3. 自动化检查（`validate-catalog.yml`与基于受信任`main`运行的无密钥`prepare`作业）**仅作前置预检**并在PR留言锁定`head`提交的审核清单，CI通过**绝不会自动触发**官方签名或发布。**最后一步始终须由维护者在GitHub `official-signing`受保护环境中点击Review deployments -> Approve and deploy完成人工审批**；审批通过后自动复核PR提交未被篡改、由受限中间代签CA（`CA:TRUE,pathlen:0`）签发一次性Ed25519叶子证书执行`agt sign --chain`与离线信任链校验、发布不可变Release（`cert-<agent_id>-v<version>`）、推送`catalog.json`（及新命名空间时的`trust/policy.json`）至`main`、留言关闭原PR并立即通过`sync-catalog.yml`同步至官网（顶级根CA签名密钥始终离线保管，可随时通过`trust/revocations.pem`吊销中间CA）。
+1. 使用`agt init`、`agt pack`与`agt verify`在本地打包并完成完整性校验，随后在源码仓库发布包含不可变`.agt`文件与`.sha256`校验文件的GitHub Release。
+2. 前往[**开发者中心（`https://console.aegyce.com/submit`）**](https://console.aegyce.com/submit)粘贴GitHub Release链接并填写简明介绍（归档大于`0.5GiB`时须填写大体积说明）。
+3. 经自动预检与管理员审核通过后，官方签名环境签发并同步至`https://marketplace.aegyce.com/catalog.json`。同开发者同仓库更新自动复用原有记录，并可随时在开发者中心申请下架。
 
-- **L1 · 官方认证（Certified）**：经Aegyce官方CA代签（或认证伙伴证书签名）并锁入`catalog.json`，Aegyce OS离线自动校验通过。
-- **L2 · 社区与自签包（未认证）**：可用于本地调试与社区分享，Aegyce OS导入时标注为未认证，须本机管理员确认（自签证书不会获得官方认证标识）。
-- **L3 · 企业私有CA（可选）**：企业可用内部CA为私有智能体签名，并仅在自家主机手动导入企业根证书。
-
-完整步骤、应急吊销机制（`trust/revocations.pem`与`trust/policy.json`）以及可选本地OpenSSL 3.x Ed25519命令见[智能体认证与官方代签流程](docs/certification-workflow.zh-CN.md)。
+完整步骤、应急吊销机制（`trust/revocations.pem`与`trust/policy.json`）以及可选本地/企业私有CA签名命令见[智能体上架与官方认证流程](docs/certification-workflow.zh-CN.md)。
 
 ## 使用文档与跨工具复用
 
-- [`agt`命令行工具与库](https://github.com/Aegyce/agt)：独立纯Rust工具链（`1.0`），支持安装、检索、列举、移除、初始化、打包、签名、校验、查看与解包`.agt`文件。
-- [智能体认证与官方代签流程](docs/certification-workflow.zh-CN.md)：零证书提交PR、三级信任体系、官方CA代签、吊销列表机制以及可选本地/企业私有CA签名命令。
-- [`.agt`智能体包格式与校验说明](docs/agt-format.zh-CN.md)：可复现ZIP目录结构、`META-INF/descriptor.pb`、清单与数字签名校验，以及Aegyce OS导入流程。
-- [在其他AI工具中使用`.agt`智能体包](docs/using-agt-with-other-ai-tools.zh-CN.md)：解包`.agt`归档并在Aegyce OS之外复用规则、Skill、知识库、记忆结构、MCP配置与Python3.12工具的通用实践指南。
+- [`agt`命令行工具与库](https://github.com/Aegyce/agt)：独立纯Rust工具链，支持安装、检索、列举、移除、初始化、打包、签名、校验、查看与解包`.agt`文件。
+- [智能体上架与官方认证流程](docs/certification-workflow.zh-CN.md)：零证书开发者中心提交、官方签发、版本更新与下架管理、吊销列表机制以及可选本地/企业私有CA签名命令。
+- [`.agt`封装格式与校验说明](docs/agt-format.zh-CN.md)：确定性ZIP64目录结构、`agent.toml`、`META-INF/`校验模型、无硬上限体积与超`0.5GiB`披露，以及Aegyce OS导入流程。
+- [在其他AI工具中使用`.agt`智能体包](docs/using-agt-with-other-ai-tools.zh-CN.md)：解包`.agt`归档并在Aegyce OS之外复用规则、Skill、知识库、记忆结构、MCP配置与Python 3.12工具的通用实践指南。
 
 ## 许可协议
 

@@ -2,11 +2,11 @@
 
 [![English (current)](https://img.shields.io/badge/English-8C2F39?style=flat-square)](using-agt-with-other-ai-tools.md) [![简体中文 (available)](https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-555555?style=flat-square)](using-agt-with-other-ai-tools.zh-CN.md)
 
-Because an **`.agt`** archive is a standard, self-contained ZIP package with plain-text TOML, Markdown, and Python files, you can also unpack and reuse its rules, skills, knowledge documents, memory schemas, MCP configurations, and tools inside other AI tools outside Aegyce OS. Exact integration paths depend on the formats and interfaces supported by your host AI tool.
+Because an **`.agt`** archive is a standard, self-contained ZIP/ZIP64 package with plain-text TOML, Markdown, and Python files, you can also unpack and reuse its rules, skills, knowledge documents, memory schemas, MCP configurations, and tools inside other AI tools outside Aegyce OS. Exact integration steps depend on the formats and interfaces supported by your host AI tool.
 
 ## 1. Install Directly with `agt` (Recommended)
 
-With the standalone [`agt`](https://github.com/Aegyce/agt) `1.0` CLI, you can search, install, list, and remove certified `.agt` agents directly without manual downloads:
+With the standalone [`agt`](https://github.com/Aegyce/agt) CLI, you can search, install, list, and remove certified `.agt` agents directly without manual downloads:
 
 ```bash
 agt search
@@ -16,7 +16,7 @@ agt remove aesy
 ```
 
 - **Standalone Linux / macOS**: `agt install <agent_id>` verifies the catalog SHA-256 digest and cryptographic signature against the built-in official root CA and CRL, then installs the verified bundle into your local directory for direct reuse.
-- **Aegyce OS**: `agt install <agent_id>` links automatically to `aegyce agent install`, reusing system trust roots and local administrator confirmation.
+- **Aegyce OS**: `agt install <agent_id>` links automatically to `aegyce agent install`, reusing system trust roots and local administrator confirmation when required.
 
 ## 2. Offline Verification & Manual Unpack
 
@@ -26,7 +26,7 @@ For offline or manual workflows, verify the downloaded `.agt` archive against th
 sha256sum -c aesy-1.0.agt.sha256
 agt verify --trust-dir trust/ aesy-1.0.agt
 agt inspect aesy-1.0.agt
-agt unpack aesy-1.0.agt --output ./aesy-1.0
+agt unpack aesy-1.0.agt --output ./aesy-1.0 --verify-trust-dir trust/
 ```
 
 If `agt` is not installed, you can also extract the standard ZIP archive after verifying `.sha256`:
@@ -42,12 +42,12 @@ Inspect `agent.toml` first to see the declared skills, rules, knowledge index, m
 | `.agt` Path | How to Reuse Outside Aegyce OS |
 | --- | --- |
 | `rules/AGENT.md` | Load as the agent's system or project instructions. |
-| `rules/conditional/*.md` | Attach conditionally when the corresponding `intent` or `skill` declared under `[[rules.conditional]]` in `agent.toml` is active. |
-| `skills/<name>/SKILL.md` | Register each skill directory (`SKILL.md` with YAML frontmatter plus sibling `references/` or `assets/` if present) with any AI tool that supports Markdown skill files. |
+| `rules/conditional/*.md` | Attach conditionally when the corresponding `stage`, `intent`, `skill`, or `path_glob` declared under `[[rules.conditional]]` in `agent.toml` is active. |
+| `skills/<name>/SKILL.md` | Register each skill directory (`SKILL.md` with YAML frontmatter plus sibling `references/`, `scripts/`, or `assets/` if present) with any AI tool that supports Markdown skill files. |
 | `knowledge/` | Provide documents listed in `knowledge/index.toml` as reference context or retrieval sources. |
 | `memory/schema.toml` | Map the structured summary fields (`aegyce-memory/1`) to your host tool's session-summary or memory format if supported. |
 | `mcp/mcp.toml` | When present, translate the declared MCP server command and arguments into your host tool's MCP client configuration (verifying paths and Python minor version). |
-| `tools/<tool>/tool.toml` | Each tool declares its `name`, `description`, `input_schema`, and source script (for example, `tools/py-exec/run.py`). Run scripts with the Python minor version declared in `agent.toml` (for Aegyce `1.0` agents, `python3.12`), passing CLI flags or a JSON object on stdin and reading structured JSON from stdout. |
+| `tools/<tool>/tool.toml` | Each tool declares its `name`, `description`, `input_schema`, and entrypoint script. Run scripts with the Python minor version declared in `agent.toml` (`python3.12` for official Aegyce `1.0` agents), passing CLI flags or a JSON object on stdin and reading structured JSON from stdout. |
 
 ## 4. Python Runtime & Tool Invocation Example
 
@@ -69,8 +69,8 @@ Review `tools/<tool>/tool.toml` and `rules/AGENT.md` before wiring a tool into a
 
 Running unpacked `.agt` assets outside Aegyce OS does **not** automatically replicate Aegyce OS's native runtime defenses:
 
-- **Native Aegyce OS controls**: Cryptographic `.agt` admission and PAM confirmation, lifecycle `hooks/` enforcement, Linux namespace/`pivot_root`/`cgroup v2` workspace sandboxing, **SELinux Enforcing**, and local data protection (`⟪AEG-REF:...⟫` mapping before outbound model calls) are provided by Aegyce OS itself.
-- **Host responsibility**: When using `.agt` files in another AI tool, enforce filesystem scoping, command approval, network isolation, and sensitive-data filtering using your host tool's own security mechanisms, and audit scripts before running them.
+- **Native Aegyce OS controls**: Cryptographic `.agt` admission and administrator confirmation, lifecycle `hooks/` enforcement, Linux namespace/`pivot_root`/`cgroup v2` workspace sandboxing, **SELinux Enforcing**, and local data protection (`⟪AEG-REF:...⟫` mapping before outbound model calls) are provided by Aegyce OS itself.
+- **Host responsibility**: When using `.agt` files in another AI tool, enforce filesystem scoping, command approval, network isolation, and sensitive-data filtering using your host tool's own security mechanisms, and inspect scripts before running them.
 
 ## 6. Licensing
 
@@ -79,5 +79,5 @@ Original Aegyce `.agt` packages are licensed under [CC BY-NC 4.0](../LICENSE). C
 ## Related Guides
 
 - [Back to Aegyce Marketplace](../README.md)
-- [Agent Certification & Official Co-Signing Workflow](certification-workflow.md)
+- [Publishing & Official Certification Workflow](certification-workflow.md)
 - [`.agt` Package Format & Verification](agt-format.md)

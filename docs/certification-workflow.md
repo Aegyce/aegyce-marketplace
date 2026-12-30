@@ -1,26 +1,14 @@
-# Agent Certification & Official Co-Signing Workflow
+# Publishing & Official Certification Workflow
 
 [![English (current)](https://img.shields.io/badge/English-8C2F39?style=flat-square)](certification-workflow.md) [![简体中文 (available)](https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-555555?style=flat-square)](certification-workflow.zh-CN.md)
 
-**`Aegyce/aegyce-marketplace`** is the single intake, security review, checksum lock, and public trust-root repository for Aegyce `.agt` agent packages. Developers do **not** need to generate or manage X.509 certificates to submit an agent for official certification.
+Publishing an `.agt` agent to **Aegyce Marketplace** requires **zero certificate management** on your part. Build and verify your package locally with [`agt`](https://github.com/Aegyce/agt), publish an immutable GitHub Release, and submit the Release URL through [**Aegyce Developer Center (`https://console.aegyce.com/submit`)**](https://console.aegyce.com/submit).
 
-## Three Trust Tiers
+## Publishing Flow (4 Steps)
 
-Aegyce OS and the standalone [`agt`](https://github.com/Aegyce/agt) CLI (`1.0`) distinguish three trust tiers offline:
+### 1. Build & Verify Locally (No Certificate Required)
 
-| Tier | Package Source & Signing | Behavior in Aegyce OS |
-| --- | --- | --- |
-| **L1 · Official Certified (`Certified`)** | Developer submits an unsigned, reproducible `.agt` archive and `SHA-256` via a single-entry `catalog.json` Pull Request to `Aegyce/aegyce-marketplace`. Automated checks run on trusted `main` code as pre-screening only (posting a sticky review checklist pinned to the PR `head` commit); **explicit human maintainer approval in the GitHub protected `official-signing` environment is always the mandatory final step** (passing CI never auto-triggers signing or publishing). Once a maintainer clicks **Review deployments -> Approve and deploy**, `.github/workflows/certify-and-sign.yml` verifies the PR is still open and pinned to that exact commit (anti-TOCTOU guard), uses the **Intermediate Co-Signing CA (`CA:TRUE,pathlen:0`)** to issue an **ephemeral per-signing Ed25519 leaf certificate** (`SAN URI: urn:aegyce:publisher:<namespace>`), runs `agt sign --chain`, verifies the full chain offline against `trust/`, publishes an immutable Release (`cert-<agent_id>-v<version>`), commits the signed `catalog.json` (and new namespace in `trust/policy.json` if needed) to `main`, closes the PR, and automatically syncs [the catalog](https://marketplace.aegyce.com/catalog.json) and public trust files (the top-level Root CA signing key always stays strictly offline). Verified long-term partners may alternatively submit a `publisher.csr` bound to `SAN URI: urn:aegyce:publisher:<namespace>` for human-approved namespace certificate issuance while their signing key never leaves their host. | Verified offline against built-in official root certificates (`trust/publishers.pem`), CRLs (`trust/revocations.pem`), and policy (`trust/policy.json`); marked **Certified** and admitted automatically. |
-| **L2 · Community / Self-Signed (`Uncertified`)** | Unsigned or developer self-signed `.agt` archives for local testing or direct community sharing. **Self-signed certificates never grant Official Certified status.** | Explicitly labeled **Uncertified**; requires explicit local administrator confirmation (PAM re-authentication) in Aegyce OS before import. |
-| **L3 · Enterprise Private CA (Optional)** | Internal agents signed with an organization's own internal CA. | Trusted only on hosts where the organization explicitly imports its internal root CA; does not affect public Marketplace certification. |
-
-## Zero-Certificate Submission Flow (Recommended)
-
-Follow these five steps to build and submit an `.agt` agent for Official Certified listing—no local certificate setup required:
-
-### 1. Scaffold, Pack & Check Integrity Locally
-
-Use the standalone [`agt`](https://github.com/Aegyce/agt) `1.0` CLI on Linux or macOS:
+Use the standalone [`agt`](https://github.com/Aegyce/agt) CLI on Linux or macOS to scaffold, pack, and verify your `.agt` bundle:
 
 ```bash
 agt init ./my-agent --name my-agent --namespace acme --python 3.12
@@ -29,8 +17,9 @@ agt inspect my-agent-1.0.agt
 agt verify my-agent-1.0.agt
 ```
 
-- `agt pack` validates `agent.toml` (two-part `X.Y` version, explicit Python minor version), compiles `META-INF/descriptor.pb`, enforces security guards, and creates a reproducible `.agt` archive.
-- `agt verify` (without `--trust-dir`) validates archive integrity, per-file SHA-256 digests, `descriptor.pb` equivalence, and all security guards offline.
+- `agt pack` checks `agent.toml` (strict two-part `X.Y` version, explicit Python minor version and shebang policy, no symlinks or prebuilt binaries), compiles `META-INF/descriptor.pb`, and writes a deterministic ZIP/ZIP64 archive in constant RAM.
+- `agt verify` (without `--trust-dir`) validates archive structure, per-file SHA-256 digests, `descriptor.pb` equivalence, and all security guards offline.
+- `.agt` imposes no artificial hard size limit; however, if your archive exceeds `0.5 GiB` (`512 MiB` / `536,870,912` bytes), prepare a clear explanation of the large assets (`large_package_reason`, which can also be declared in `agent.toml`).
 
 ### 2. Compute `SHA-256` & Publish an Immutable GitHub Release
 
@@ -38,65 +27,56 @@ agt verify my-agent-1.0.agt
 sha256sum my-agent-1.0.agt > my-agent-1.0.agt.sha256
 ```
 
-Publish a GitHub Release tagged `v1.0` (matching the two-part `version` in `agent.toml`) on your agent repository and attach both `my-agent-1.0.agt` and `my-agent-1.0.agt.sha256`. Ensure the repository root and package include `LICENSE` (CC BY-NC 4.0 for Aegyce-compatible non-commercial releases) and `COMMERCIAL-LICENSE.md` where applicable.
+Publish a GitHub Release on your agent repository matching your two-part version (for example, `v1.0`) and attach both `my-agent-1.0.agt` and `my-agent-1.0.agt.sha256`. Original non-commercial agents published to Aegyce Marketplace include `LICENSE` (**CC BY-NC 4.0**) and `COMMERCIAL-LICENSE.md` where applicable.
 
-### 3. Open a Pull Request to `Aegyce/aegyce-marketplace`
+### 3. Submit the Release Link in Developer Center
 
-Fork `Aegyce/aegyce-marketplace` and open a Pull Request modifying **only** [`catalog.json`](../catalog.json) with **one** added or updated agent entry containing:
+Sign in at [**Developer Center (`https://console.aegyce.com/submit`)**](https://console.aegyce.com/submit) and submit:
 
-- `agent_id`, `display_name`, `kind` (`general`, `collaboration`, or `domain`), two-part `version` (`"1.0"`), `format_version` (`"agt/1"`), `publisher_namespace` (new namespaces are supported; `system` is reserved), `python_version` (e.g., `"3.12"`), bilingual `summary` (`en` and `zh-CN`), `license` (`"CC-BY-NC-4.0"`), and `distribution: "github-release"`;
-- Source `repository` URL, immutable `release_tag` (`v1.0`), `asset_name` (`my-agent-1.0.agt`), and the submitted `.agt` `sha256` digest;
-- Optional `size_bytes` (non-negative integer) and `large_package_reason` (clean non-empty explanation string, **required** whenever `size_bytes > 536,870,912`, i.e., `> 0.5 GiB`, so reviewers and users see why the release is oversized).
+- **GitHub Release URL**: Either the Release page URL (`.../releases/tag/v1.0`) or the direct `.agt` asset URL (`.../releases/download/v1.0/my-agent-1.0.agt`).
+- **Summary & display info**: A concise description (plus optional English summary, display name, and tags; missing optional fields are read automatically from `agent.toml`).
+- **Large Package Reason**: Required only when the archive exceeds `0.5 GiB` (`512 MiB`).
 
-You can pre-check catalog schema and repository hygiene locally before pushing (use `--allow-pending-namespace` if your `publisher_namespace` is not yet in `trust/policy.json`):
+After submission, the platform streams your `.agt` archive in constant RAM, extracts `agent_id`, two-part version, publisher namespace, Python minor version, exact byte size, and `SHA-256`, and runs automated security prechecks.
 
-```bash
-python3.12 scripts/validate_catalog.py --allow-pending-namespace
-```
+### 4. Maintainer Review, Official Signing & Live Publication
 
-### 4. Automated Pre-Screening & Mandatory 1-Click Human Approval
+Maintainers review the precheck report, declared `[permissions]`, scripts, hooks, MCP configuration, and license compliance. Once approved:
 
-> **Non-Negotiable Final Gate**: Automated CI checks (`validate-catalog.yml` and the unprivileged `prepare` job of `certify-and-sign.yml`) are **pre-screening only**. Passing CI **never** automatically triggers official CA co-signing or catalog publication. Every certification Pull Request pauses at the GitHub Protected Environment **`official-signing`** until a maintainer explicitly clicks **Review deployments -> Approve and deploy**.
+1. The protected official signing environment signs the verified `.agt` archive under the Aegyce official CA hierarchy (the top-level Root CA signing key remains strictly offline).
+2. The signed release is locked into [`catalog.json`](../catalog.json) and synced live to [`https://marketplace.aegyce.com/catalog.json`](https://marketplace.aegyce.com/catalog.json) alongside the public trust files under [`trust/`](../trust/).
+3. Users can immediately install the agent with `agt install <agent_id>` or `/agents` in Aegyce OS, with automatic offline signature verification.
 
-1. **Automated Catalog & Hygiene Pre-Screening (`validate-catalog.yml`)**: Runs unit tests and `scripts/validate_catalog.py --allow-pending-namespace` to verify `catalog.json` schema, unique `agent_id`, matching `vX.Y` tag, 64-character lowercase hex `sha256`, trust root integrity, zero symlinks, and zero credential leaks.
-2. **Trusted PR Candidate & Archive Pre-Screening (`certify-and-sign.yml` -> `prepare`)**: Runs strictly from trusted `main` code (never checking out fork PR code and holding zero signing secrets). It enforces that only `catalog.json` changed with a single valid entry, downloads the submitted `.agt`, enforces exact `SHA-256` equality, runs the SHA-256-pinned `agt 1.0` binary (`agt verify` and `agt inspect`), asserts archive metadata matches the PR entry, and posts a sticky PR review checklist pinned to the exact PR `head` commit SHA with a direct link to the Actions run.
-3. **Final Human Maintainer Approval**: Maintainers review the PR diff, sticky checklist, declared `[permissions]`, scripts, hooks, MCP config, and license compliance against the pinned commit, then click **Review deployments -> `official-signing` -> Approve and deploy** (or request changes). Any new push to the PR invalidates the previous pre-screen run.
+For a rebuild of the same version, always follow the exact `release_tag` recorded in [`catalog.json`](../catalog.json) (which may include a `-<12-hex>` suffix derived from the signed archive SHA-256) and verify the full digest and signature before installing.
 
-### 5. Official CA Co-Signing (`official-signing`), Catalog Push, PR Closure & Live Sync
+## Updates & Delisting
 
-Only after explicit human maintainer review and clicking **Approve and deploy** in the GitHub Protected Environment **`official-signing`** does the `certify-and-sign` job execute:
+- **Same-developer, same-repository updates**: Submitting a new release from the **same developer account and same source repository** automatically reuses the existing agent listing upon approval (and can restore a previously delisted agent).
+- **Changed repository**: Moving to a different repository cannot reuse the existing listing—change `agent_id` in your `.agt` package and submit it as a new agent.
+- **Request delisting anytime**: Developers can open *My Published Agents* in [**Developer Center (`https://console.aegyce.com/submit`)**](https://console.aegyce.com/submit) to submit a delist request at any time. Once approved by an administrator, the agent is hidden from the public marketplace and `catalog.json` while preserving its historical record.
 
-1. **Anti-TOCTOU Guard & Re-Verification**: Before accessing any signing key, the workflow queries the live PR via GitHub API and immediately aborts if the PR was closed, converted to draft, or pushed to a new `head` commit after pre-screening. It then re-fetches the `.agt`, re-verifies byte-for-byte `expected_sha256` equality, and re-runs pinned `agt 1.0` (`agt verify`, `agt inspect`, and PR metadata match).
-2. **Intermediate Co-Signing CA & Ephemeral Leaf Certificate**: Using the scoped **Intermediate Co-Signing CA (`CA:TRUE,pathlen:0`)** stored only in `official-signing` Environment Secrets (the top-level **Root CA signing key always stays offline**), the workflow generates a fresh, single-use Ed25519 leaf signing key and certificate carrying `SAN URI: urn:aegyce:publisher:<source_namespace>`, `digitalSignature`, and `codeSigning`.
-3. **Co-Sign, Immediate Scrub & Full-Chain Offline Verification**: The workflow runs `agt sign --cert leaf.pem --key leaf.key --chain intermediate.pem`, immediately destroys the temporary key directory, applies the signed entry to `catalog.json` (and appends a new `publisher_namespace` to `trust/policy.json` if needed), and verifies the signed `.agt` offline via `agt verify --trust-dir ./trust` (asserting full chain `leaf -> intermediate -> trust/publishers.pem`, CRL check against `trust/revocations.pem`, and `certified_namespace = true`), followed by strict `scripts/validate_catalog.py` and the full unit test suite.
-4. **Immutable Release, `main` Push, PR Closure & Immediate Website Sync**: The signed `.agt` and `.sha256` are published to an immutable GitHub Release (`cert-<agent_id>-v<version>`), the updated `catalog.json` (and `trust/policy.json` if changed) is committed and pushed to `main`, a completion summary with the Release link and signed `SHA-256` is posted on the PR before closing it automatically, and `sync-catalog.yml` is invoked directly via `workflow_call` to publish [the live catalog](https://marketplace.aegyce.com/catalog.json) together with `trust/publishers.pem`, `trust/revocations.pem` and `trust/policy.json` from the same commit. The workflow compares all four downloads byte for byte. (`workflow_dispatch` also remains available as a manual maintainer fallback.)
+## Offline Verification & Public Trust Roots
 
-For a rebuild of the same version, follow the exact `release_tag` in [the catalog](../catalog.json). The tag may end in a hyphen and the first 12 lowercase hexadecimal digits of the signed archive’s SHA-256. Verify the full digest and signature before installing.
-
-Users can then verify the certified package offline against this repository's `trust/` directory:
+Users can verify any certified `.agt` package completely offline against [`trust/`](../trust/):
 
 ```bash
 sha256sum -c my-agent-1.0.agt.sha256
 agt verify --trust-dir trust/ my-agent-1.0.agt
 ```
 
-## Public Trust Roots & Immediate Revocation
-
-The [`trust/`](../trust/) directory publishes all verification material required for offline enforcement:
-
 | File | Purpose |
 | --- | --- |
 | `trust/publishers.pem` | Public PEM X.509 root certificates of the Aegyce official publisher CA (whose signing key remains strictly offline). |
-| `trust/revocations.pem` | PEM X.509 v2 Certificate Revocation Lists (CRLs) covering both the offline Root CA and active Intermediate Co-Signing CA. |
-| `trust/policy.json` | Certified publisher namespaces (`certified`) and revoked public key SPKI SHA-256 digests (`revoked_keys`). |
+| `trust/revocations.pem` | PEM X.509 v2 Certificate Revocation Lists (CRLs) covering the offline Root CA and active Intermediate CA. |
+| `trust/policy.json` | Certified publisher namespaces (`certified`) and revoked public-key SHA-256 digests (`revoked_keys`). |
 
-If a certified package, partner key, or the Intermediate Co-Signing CA is ever compromised, maintainers immediately revoke it via `trust/revocations.pem` (CRL signed by the offline Root CA or Intermediate CA) and `trust/policy.json` (`revoked_keys`) without rotating the Root CA. Both Aegyce OS and `agt verify --trust-dir` enforce revocations offline and immediately refuse affected archives.
+If a certified package or signing credential is ever compromised, maintainers immediately revoke it via `trust/revocations.pem` and `trust/policy.json`. Both Aegyce OS and `agt verify --trust-dir` enforce revocations offline and immediately refuse affected archives.
 
-## Optional Advanced: Local Self-Signing & Enterprise Private CA
+## Local Testing & Enterprise Private CA (Optional)
 
-> **Important**: Self-signed certificates generated below are strictly for **local `agt sign`/`agt verify` testing** or **internal Enterprise Private CA deployments**. Self-signed certificates **never** grant Official Certified status in Aegyce Marketplace or on public Aegyce OS hosts.
+Unsigned or locally self-signed `.agt` archives can still be tested directly in Aegyce OS—they are labeled **Uncertified** and require explicit local administrator password confirmation on import. Self-signed certificates never grant Official Certified status on public Aegyce OS hosts.
 
-To test signing locally or operate an internal Enterprise Private CA with OpenSSL 3.x Ed25519:
+If you want to test `agt sign`/`agt verify` locally or run an internal Enterprise Private CA with OpenSSL 3.x Ed25519:
 
 ```bash
 # 1. Create a local/internal Ed25519 root CA (keep ca.key strictly offline)
@@ -127,8 +107,7 @@ agt verify --trust-dir ./trust my-agent-1.0.agt
 ```
 
 - **Local testing**: Keep `ca.key` and `publisher.key` outside any Git repository or `.agt` source tree (`agt pack` rejects any embedded key files).
-- **Enterprise Private CA**: Distribute only the public `ca.pem` root certificate to your organization's managed Aegyce OS hosts.
-- **Verified Long-Term Partners (CSR Issuance)**: Approved long-term partners generate `publisher.key` and `publisher.csr` locally, keep `publisher.key` strictly on their own host, and submit only `publisher.csr` to receive a namespace-scoped (`urn:aegyce:publisher:<namespace>`) certificate issued by the Aegyce official CA.
+- **Enterprise Private CA**: Import only the public `ca.pem` root certificate on your organization's managed Aegyce OS hosts.
 
 ## Related Guides
 
