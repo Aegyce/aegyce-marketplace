@@ -3,7 +3,7 @@
   "marketplace": {
     "name": "aegyce-marketplace",
     "display_name": "Aegyce Marketplace",
-    "website": "https://aegyce.com",
+    "website": "https://marketplace.aegyce.com",
     "repository": "https://github.com/Aegyce/aegyce-marketplace"
   },
   "trust": {
@@ -13,7 +13,11 @@
   },
   "agents": [
     {
-      "agent_id": "aesy",
+      "agent_uid": "e217771542f685d3",
+      "repo_sha256": "e217771542f685d3a9fc64057b7947067df461c6f0baa1fc667a5e00a02efa5f",
+      "normalized_repo_url": "https://github.com/aegyce/agent-aesy",
+      "repo_owner_login": "Aegyce",
+      "package_slug": "aesy",
       "display_name": "Aesy",
       "kind": "general",
       "version": "1.0",
@@ -28,12 +32,16 @@
       "sha256": "a3208f2e6ec3b615350cbbfb8079991bbad85be703f52577206c405a6652be40",
       "license": "CC-BY-NC-4.0",
       "summary": {
-        "en": "Built-in general-purpose agent for local single-host workflows, handling general analysis, Gongwen drafting, read-only system inspection, web research, workspace coding, and Python execution.",
-        "zh-CN": "本机非跨系统场景下的内置通用智能体，处理日常分析、公文起草、只读系统检查、网页检索、工作区编程与Python执行等任务。"
+        "en": "Local general agent for daily analysis, document drafting, read-only checks, web research, and coding.",
+        "zh-CN": "处理本机日常分析、公文起草、系统巡检、网页检索与代码编写。"
       }
     },
     {
-      "agent_id": "aeco",
+      "agent_uid": "ba40d857ed03fd47",
+      "repo_sha256": "ba40d857ed03fd47643ccfe1dc30aa328fcfd83779d29e317514894d6e6e858c",
+      "normalized_repo_url": "https://github.com/aegyce/agent-aeco",
+      "repo_owner_login": "Aegyce",
+      "package_slug": "aeco",
       "display_name": "Aeco",
       "kind": "collaboration",
       "version": "1.0",
@@ -48,12 +56,16 @@
       "sha256": "47848cb511a4d05739de15129c4b03e714da9ba5b9592429648cad54c9f5a736",
       "license": "CC-BY-NC-4.0",
       "summary": {
-        "en": "Built-in general-purpose agent on the local host for cross-system workflows, handling cross-host peer collaboration and task delegation.",
-        "zh-CN": "跨系统场景下的本机内置通用智能体，负责跨主机协作与任务委派。"
+        "en": "Local cross-system agent that delegates and coordinates tasks safely across paired hosts.",
+        "zh-CN": "在跨主机协作场景下，将复杂任务安全委派给其他主机并协同完成。"
       }
     },
     {
-      "agent_id": "app-compat",
+      "agent_uid": "8dc971602a8a81da",
+      "repo_sha256": "8dc971602a8a81da1e00a52fd12c3bfc5ea6a26e20613d0806ed61cbfde9c8ea",
+      "normalized_repo_url": "https://github.com/aegyce/agent-app-compat",
+      "repo_owner_login": "Aegyce",
+      "package_slug": "app-compat",
       "display_name": "AppCompat",
       "kind": "domain",
       "version": "1.0",
@@ -69,12 +81,16 @@
       "sha256": "cca4e45a3868ec9113974bf3a0de0c251ba43439c021ab3ee51a0f7634afec2e",
       "license": "CC-BY-NC-4.0",
       "summary": {
-        "en": "Diagnose missing libraries, interpreters, and runtime dependencies, and adapt applications to run cleanly on the current Aegyce OS system.",
-        "zh-CN": "诊断应用程序在当前Aegyce OS运行所需的动态库、解释器与依赖条件，并生成可验证的运行环境适配方案。"
+        "en": "Diagnoses missing libraries, interpreters, and dependencies, producing verified adaptation plans.",
+        "zh-CN": "排查应用运行所需的动态库、解释器与依赖项，给出可验证的适配方案。"
       }
     },
     {
-      "agent_id": "codecraft",
+      "agent_uid": "7c3067675264786c",
+      "repo_sha256": "7c3067675264786cc910b03921933ff528d2bb3012132958d70e18a8d37151fe",
+      "normalized_repo_url": "https://github.com/aegyce/agent-codecraft",
+      "repo_owner_login": "Aegyce",
+      "package_slug": "codecraft",
       "display_name": "CodeCraft",
       "kind": "domain",
       "version": "1.0",
@@ -89,12 +105,16 @@
       "sha256": "d6000bb44b8671a3b9533da305924b5471545de331229402806d14820891a161",
       "license": "CC-BY-NC-4.0",
       "summary": {
-        "en": "Develop, test, and review software inside the assigned workspace, from repository mapping to targeted edits and verification.",
-        "zh-CN": "在隔离工作区内完成代码仓库分析、功能开发、测试调试与代码审查。"
+        "en": "Handles repository mapping, feature development, testing, debugging, and refactoring inside workspaces.",
+        "zh-CN": "在工作区内完成代码梳理、功能开发、测试调试与审查重构。"
       }
     },
     {
-      "agent_id": "doccraft",
+      "agent_uid": "7f0e2af337b16b5d",
+      "repo_sha256": "7f0e2af337b16b5dcb28c6a01b01a0027d5fdd52f3875e0c9eb176c354570a92",
+      "normalized_repo_url": "https://github.com/aegyce/agent-doccraft",
+      "repo_owner_login": "Aegyce",
+      "package_slug": "doccraft",
       "display_name": "DocCraft",
       "kind": "domain",
       "version": "1.0",
@@ -109,12 +129,16 @@
       "sha256": "b1b32f93ce7c043ecd8238f85beb2669f2a6c0994e54e2fc92ab6b655d34158c",
       "license": "CC-BY-NC-4.0",
       "summary": {
-        "en": "Draft, structure, and audit technical documents, GB/T 9704—2012 official documents, and delivery reports in the workspace.",
-        "zh-CN": "在工作区内起草、审校与整理技术文档、GB/T 9704—2012公文及交付报告。"
+        "en": "Drafts and reviews technical documentation, GB/T 9704—2012 official documents, and delivery reports.",
+        "zh-CN": "在工作区内起草并审校技术文档、GB/T 9704—2012公文与交付报告。"
       }
     },
     {
-      "agent_id": "sysops",
+      "agent_uid": "3ae8fd38695dca8f",
+      "repo_sha256": "3ae8fd38695dca8f84d96653867efce542e5adfa4c34f5257edea6efaa612118",
+      "normalized_repo_url": "https://github.com/aegyce/agent-sysops",
+      "repo_owner_login": "Aegyce",
+      "package_slug": "sysops",
       "display_name": "SysOps",
       "kind": "domain",
       "version": "1.0",
@@ -129,8 +153,8 @@
       "sha256": "afceb8950c59f5ed445cc181309b0dc9f00379d5f2b63aa2089a4b0a1d8b3de1",
       "license": "CC-BY-NC-4.0",
       "summary": {
-        "en": "Analyze system health telemetry, forecast capacity trends, diagnose faults, and apply bounded, checkpointed remediation.",
-        "zh-CN": "分析系统健康指标、预测容量趋势、排查故障，并按权限边界执行可回滚修复。"
+        "en": "Monitors system health, forecasts capacity, diagnoses faults, and applies checkpointed remediation.",
+        "zh-CN": "巡检系统运行指标、预测容量趋势、定位故障并在检查点保护下修复。"
       }
     }
   ]

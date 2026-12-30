@@ -8,15 +8,17 @@ Because an **`.agt`** archive is a standard, self-contained ZIP/ZIP64 package wi
 
 With the standalone [`agt`](https://github.com/Aegyce/agt) CLI, you can search, install, list, and remove certified `.agt` agents directly without manual downloads:
 
+Check the source repository and UID with `agt search`. Different repositories can publish packages with the same name. This example uses Aesy. The last command removes only a standalone installation.
+
 ```bash
 agt search
-agt install aesy
+agt install e217771542f685d3
 agt list
-agt remove aesy
+agt remove e217771542f685d3 --target local
 ```
 
-- **Standalone Linux / macOS**: `agt install <agent_id>` verifies the catalog SHA-256 digest and cryptographic signature against the built-in official root CA and CRL, then installs the verified bundle into your local directory for direct reuse.
-- **Aegyce OS**: `agt install <agent_id>` links automatically to `aegyce agent install`, reusing system trust roots and local administrator confirmation when required.
+- **Standalone Linux / macOS**: `agt install <agent_uid>` verifies the catalog SHA-256 digest and cryptographic signature against the built-in official root CA and CRL, then installs the verified bundle into your local directory for direct reuse.
+- **Aegyce OS**: `agt install <agent_uid>` links automatically to `aegyce agent install`, reusing system trust roots and local administrator confirmation when required.
 
 ## 2. Offline Verification & Manual Unpack
 

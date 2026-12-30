@@ -27,6 +27,10 @@ on:
         description: "HTTPS URL of the immutable .agt archive reviewed in the PR"
         required: true
         type: string
+      source_repository:
+        description: "GitHub source repository URL, inferred for direct GitHub Release assets"
+        required: false
+        type: string
       expected_sha256:
         description: "Reviewed 64-character lowercase hex SHA-256 of the submitted .agt"
         required: true
@@ -75,6 +79,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           INPUT_ASSET_URL: ${{ inputs.asset_url }}
+          INPUT_SOURCE_REPOSITORY: ${{ inputs.source_repository }}
           INPUT_EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
           INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
           AGT_VERSION_TAG: v1.0
@@ -86,6 +91,7 @@ jobs:
           if [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
             python3 scripts/certification_helper.py validate-manual-inputs \
               --asset-url "${INPUT_ASSET_URL}" \
+              --source-repository "${INPUT_SOURCE_REPOSITORY}" \
               --expected-sha256 "${INPUT_EXPECTED_SHA256}" \
               --release-tag "${INPUT_RELEASE_TAG}" >/dev/null
             {
@@ -356,6 +362,7 @@ jobs:
           ASSET_URL: ${{ needs.prepare.outputs.asset_url }}
           EXPECTED_SHA256: ${{ needs.prepare.outputs.expected_sha256 }}
           CUSTOM_TAG: ${{ needs.prepare.outputs.release_tag }}
+          SOURCE_REPOSITORY: ${{ inputs.source_repository }}
           CANDIDATE_B64: ${{ needs.prepare.outputs.candidate_b64 }}
         run: |
           set -euo pipefail
@@ -365,6 +372,7 @@ jobs:
 
           python3 scripts/certification_helper.py validate-manual-inputs \
             --asset-url "${ASSET_URL}" \
+            --source-repository "${SOURCE_REPOSITORY}" \
             --expected-sha256 "${EXPECTED_SHA256}" \
             --release-tag "${CUSTOM_TAG}" >/dev/null
 
@@ -526,7 +534,8 @@ jobs:
           PY
 
           if [[ "${MODE}" == "pr" ]]; then
-            python3 scripts/validate_catalog.py --signed-archive "${OUT}/${ASSET_NAME}"
+            python3 scripts/validate_catalog.py --signed-archive "${OUT}/${ASSET_NAME}" \
+              --agent-uid "$(jq -r .agent_uid "${WORK}/candidate.json")"
             python3 -m unittest discover -s tests -v
           fi
 
@@ -553,6 +562,8 @@ jobs:
           CERTIFIED_NS: ${{ steps.verify_and_apply.outputs.certified_namespace }}
           POLICY_UPDATED: ${{ steps.verify_and_apply.outputs.policy_updated }}
           SUBMITTED_SHA256: ${{ needs.prepare.outputs.expected_sha256 }}
+          ASSET_URL: ${{ needs.prepare.outputs.asset_url }}
+          SOURCE_REPOSITORY: ${{ inputs.source_repository }}
         run: |
           set -euo pipefail
           OUT="${RUNNER_TEMP}/sign-work/out"
@@ -660,10 +671,16 @@ jobs:
           import sys
           from pathlib import Path
 
+          from scripts.certification_helper import validate_manual_inputs
+
           tag = sys.argv[1]
           summary_path = Path(sys.argv[2])
+          source = validate_manual_inputs(os.environ["ASSET_URL"], os.environ["SUBMITTED_SHA256"],
+                                          tag, os.environ["SOURCE_REPOSITORY"])
           entry = {
-              "agent_id": os.environ["AGENT_ID"],
+              **{key: source[key] for key in ("agent_uid", "repo_sha256", "normalized_repo_url",
+                                              "repo_owner_login", "source_repository")},
+              "package_slug": os.environ["AGENT_ID"],
               "display_name": os.environ["DISPLAY_NAME"],
               "kind": os.environ["KIND"],
               "version": os.environ["AGENT_VERSION"],

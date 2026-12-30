@@ -4,10 +4,12 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
 import sys
+import tomllib
 from urllib.parse import urlparse
 import zipfile
 
@@ -28,7 +30,10 @@ UNSAFE_HTML_RE = re.compile(r"(?:<\s*/?\s*script\b|javascript\s*:)", re.IGNORECA
 
 VALID_KINDS = {"general", "collaboration", "domain"}
 REQUIRED_CANDIDATE_KEYS = {
-    "agent_id",
+    "agent_uid",
+    "repo_sha256",
+    "normalized_repo_url",
+    "package_slug",
     "display_name",
     "kind",
     "version",
@@ -46,6 +51,7 @@ REQUIRED_CANDIDATE_KEYS = {
 ALLOWED_CANDIDATE_KEYS = REQUIRED_CANDIDATE_KEYS | {
     "agent_source_id",
     "source_repository",
+    "repo_owner_login",
     "size_bytes",
     "large_package_reason",
 }
@@ -57,6 +63,31 @@ def _is_valid_github_repo_url(value: object) -> bool:
         and bool(GITHUB_REPO_RE.fullmatch(value))
         and all(segment not in (".", "..") for segment in value.split("/"))
     )
+
+
+def repository_identity(source: str) -> dict[str, str]:
+    """The source repository determines the UID even for mirrored releases."""
+    if not _is_valid_github_repo_url(source):
+        raise ValueError(f"Invalid GitHub source_repository URL: {source!r}")
+    normalized = source.lower().removesuffix(".git")
+    digest = hashlib.sha256(normalized.encode("ascii")).hexdigest()
+    return {
+        "agent_uid": digest[:16],
+        "repo_sha256": digest,
+        "normalized_repo_url": normalized,
+        "repo_owner_login": source.split("/")[-2],
+    }
+
+
+def check_identity(entry: dict, source: str) -> dict[str, str]:
+    identity = repository_identity(source)
+    for key, value in identity.items():
+        if key == "repo_owner_login":
+            if str(entry.get(key, value)).lower() != value.lower():
+                raise ValueError("repo_owner_login does not match source_repository")
+        elif entry.get(key) != value:
+            raise ValueError(f"{key} does not match source_repository")
+    return identity
 
 
 def _read_json(path: Path) -> dict:
@@ -110,13 +141,16 @@ def write_github_output(path: Path, values: dict[str, str]) -> None:
         fh.writelines(lines)
 
 
-def validate_manual_inputs(asset_url: str, expected_sha256: str, release_tag: str = "") -> dict:
+def validate_manual_inputs(asset_url: str, expected_sha256: str, release_tag: str = "", source_repository: str = "") -> dict:
     _check_https_url(asset_url, "asset_url")
     if not isinstance(expected_sha256, str) or not HEX_SHA256_RE.fullmatch(expected_sha256):
         raise ValueError("expected_sha256 must be a 64-character lowercase hexadecimal SHA-256 digest")
     if release_tag and (not isinstance(release_tag, str) or not SAFE_TAG_RE.fullmatch(release_tag) or len(release_tag) > 96):
         raise ValueError("release_tag may only contain ASCII letters, digits, '.', '_' and '-' (max 96 chars)")
+    source = source_repository or asset_url.partition("/releases/download/")[0]
     return {
+        **repository_identity(source),
+        "source_repository": source,
         "asset_url": asset_url,
         "expected_sha256": expected_sha256,
         "release_tag": release_tag,
@@ -146,21 +180,21 @@ def extract_pr_candidate(base_catalog: dict, pr_catalog: dict, changed_files: li
     if not isinstance(base_agents, list) or not isinstance(pr_agents, list):
         raise ValueError("catalog.json agents must be a JSON array")
 
-    base_by_id: dict[str, dict] = {}
-    for entry in base_agents:
-        if isinstance(entry, dict) and isinstance(entry.get("agent_id"), str):
-            base_by_id[entry["agent_id"]] = entry
+    def indexed(entries: list) -> dict[str, dict]:
+        result = {}
+        for entry in entries:
+            if not isinstance(entry, dict):
+                raise ValueError("Each agent entry in catalog.json must be a JSON object")
+            uid = entry.get("agent_uid")
+            if not isinstance(uid, str) or not re.fullmatch(r"[a-f0-9]{16}", uid):
+                raise ValueError(f"Invalid agent_uid in catalog.json: {uid!r}")
+            if uid in result:
+                raise ValueError(f"Duplicate agent_uid in catalog.json: {uid!r}")
+            result[uid] = entry
+        return result
 
-    pr_by_id: dict[str, dict] = {}
-    for entry in pr_agents:
-        if not isinstance(entry, dict):
-            raise ValueError("Each agent entry in PR catalog.json must be a JSON object")
-        aid = entry.get("agent_id")
-        if not isinstance(aid, str) or not AGENT_ID_RE.fullmatch(aid) or len(aid) > 64:
-            raise ValueError(f"Invalid agent_id in PR catalog.json: {aid!r}")
-        if aid in pr_by_id:
-            raise ValueError(f"Duplicate agent_id in PR catalog.json: {aid!r}")
-        pr_by_id[aid] = entry
+    base_by_id = indexed(base_agents)
+    pr_by_id = indexed(pr_agents)
 
     deleted = [aid for aid in base_by_id if aid not in pr_by_id]
     if deleted:
@@ -176,9 +210,12 @@ def extract_pr_candidate(base_catalog: dict, pr_catalog: dict, changed_files: li
             f"Certification PR must add or update exactly 1 agent entry, found {len(changed)}: {', '.join(changed)}"
         )
 
-    agent_id = changed[0]
-    change_type = "added" if agent_id in added else "updated"
-    entry = pr_by_id[agent_id]
+    uid = changed[0]
+    change_type = "added" if uid in added else "updated"
+    entry = pr_by_id[uid]
+    agent_id = entry.get("package_slug")
+    if not isinstance(agent_id, str) or not AGENT_ID_RE.fullmatch(agent_id) or len(agent_id) > 64:
+        raise ValueError(f"Invalid package_slug in catalog.json: {agent_id!r}")
 
     unknown_keys = sorted(set(entry.keys()) - ALLOWED_CANDIDATE_KEYS)
     if unknown_keys:
@@ -230,6 +267,10 @@ def extract_pr_candidate(base_catalog: dict, pr_catalog: dict, changed_files: li
             f"{agent_id}: submitted unsigned .agt must be hosted in the agent source repository, not {MARKETPLACE_REPO_URL}"
         )
 
+    identity = check_identity(entry, entry_source_repo or repository)
+    if repository_identity(repository)["repo_owner_login"].lower() != identity["repo_owner_login"].lower():
+        raise ValueError("The release repository and source_repository must belong to the same owner")
+
     expected_tag = f"v{version}"
     if release_tag != expected_tag:
         raise ValueError(f"{agent_id}: PR release_tag must match {expected_tag!r}, got {release_tag!r}")
@@ -279,9 +320,11 @@ def extract_pr_candidate(base_catalog: dict, pr_catalog: dict, changed_files: li
     asset_url = f"{repository}/releases/download/{release_tag}/{asset_name}"
     _check_https_url(asset_url, f"{agent_id}.asset_url")
 
+    same_name = any(key != uid and row.get("package_slug") == agent_id for key, row in base_by_id.items())
     result = {
+        **identity,
         "change_type": change_type,
-        "agent_id": agent_id,
+        "package_slug": agent_id,
         "display_name": display_name,
         "kind": kind,
         "version": version,
@@ -298,10 +341,10 @@ def extract_pr_candidate(base_catalog: dict, pr_catalog: dict, changed_files: li
         "asset_name": asset_name,
         "asset_url": asset_url,
         "expected_sha256": sha256,
-        "suggested_release_tag": f"cert-{agent_id}-v{version}",
+        "suggested_release_tag": f"cert-{agent_id}-v{version}" + (f"-{uid}" if same_name else ""),
     }
     if change_type == "updated":
-        prev = base_by_id[agent_id]
+        prev = base_by_id[uid]
         result["previous_version"] = prev.get("version")
         result["previous_publisher_namespace"] = prev.get("publisher_namespace")
         result["previous_repository"] = prev.get("repository")
@@ -314,12 +357,16 @@ def extract_pr_candidate(base_catalog: dict, pr_catalog: dict, changed_files: li
     return result
 
 
-def archive_identity(archive_path: Path) -> tuple[str, str]:
+def archive_identity(archive_path: Path) -> tuple[str, str, str]:
     with zipfile.ZipFile(archive_path, "r") as zf:
         try:
             manifest_raw = zf.read("META-INF/manifest.json")
         except KeyError as exc:
             raise ValueError("Archive is missing META-INF/manifest.json") from exc
+        try:
+            agent = tomllib.loads(zf.read("agent.toml").decode("utf-8"))
+        except KeyError as exc:
+            raise ValueError("Archive is missing agent.toml") from exc
     manifest = json.loads(manifest_raw.decode("utf-8"))
     if not isinstance(manifest, dict):
         raise ValueError("META-INF/manifest.json must be a JSON object")
@@ -331,7 +378,10 @@ def archive_identity(archive_path: Path) -> tuple[str, str]:
         raise ValueError("Invalid manifest source.namespace")
     if not isinstance(source_id, str) or not HEX_SHA256_RE.fullmatch(source_id):
         raise ValueError("Invalid manifest agent_source_id")
-    return namespace, source_id
+    slug = agent.get("agent_id", source.get("name"))
+    if not isinstance(slug, str) or not AGENT_ID_RE.fullmatch(slug):
+        raise ValueError("Invalid agent.toml agent_id")
+    return namespace, source_id, slug
 
 
 def verify_archive_match(archive_path: Path, inspect_data: dict, candidate: dict | None = None) -> dict:
@@ -340,8 +390,9 @@ def verify_archive_match(archive_path: Path, inspect_data: dict, candidate: dict
     if not archive_path.is_file():
         raise ValueError(f"Archive not found: {archive_path}")
 
-    namespace, agent_source_id = archive_identity(archive_path)
-    agent_id = inspect_data.get("agent_id")
+    namespace, agent_source_id, agent_id = archive_identity(archive_path)
+    if agent_id != inspect_data.get("agent_id"):
+        raise ValueError("agent.toml agent_id differs from inspect agent_id")
     display_name = inspect_data.get("name") or agent_id
     kind = inspect_data.get("kind")
     agent_version = inspect_data.get("agent_version")
@@ -377,7 +428,7 @@ def verify_archive_match(archive_path: Path, inspect_data: dict, candidate: dict
         if not isinstance(candidate, dict):
             raise ValueError("Candidate metadata must be a JSON object")
         checks = [
-            ("agent_id", agent_id, candidate.get("agent_id")),
+            ("agent_id", agent_id, candidate.get("package_slug")),
             ("kind", kind, candidate.get("kind")),
             ("agent_version", agent_version, candidate.get("version")),
             ("source_namespace", source_namespace, candidate.get("publisher_namespace")),
@@ -545,7 +596,8 @@ def render_prescreen_comment(
             "| Field | Value |",
             "| --- | --- |",
             f"| **Change Type** | {change_desc} |",
-            f"| **Agent ID** | `{_escape_md_cell(candidate['agent_id'])}` |",
+            f"| **Repository UID** | `{_escape_md_cell(candidate['agent_uid'])}` |",
+            f"| **Package slug** | `{_escape_md_cell(candidate['package_slug'])}` |",
             f"| **Display Name** | {_escape_md_cell(candidate['display_name'])} |",
             f"| **Kind / Version** | `{_escape_md_cell(candidate['kind'])}` / `{_escape_md_cell(candidate['version'])}` (`agt/1`) |",
             f"| **Publisher Namespace** | {ns_status} |",
@@ -589,12 +641,12 @@ def render_prescreen_comment(
     return "\n".join(lines)
 
 
-def release_tags(repository: str, agent_id: str, version: str, sha256: str) -> tuple[str, ...]:
+def release_tags(repository: str, agent_id: str, version: str, sha256: str, uid: str) -> tuple[str, ...]:
     version_tag = f"v{version}"
     if repository != MARKETPLACE_REPO_URL:
         return (version_tag,)
     certified = f"cert-{agent_id}-{version_tag}"
-    return version_tag, certified, f"{certified}-{sha256[:12]}"
+    return version_tag, certified, f"{certified}-{sha256[:12]}", f"{certified}-{uid}"
 
 
 def apply_signed_entry(
@@ -616,11 +668,11 @@ def apply_signed_entry(
     if not isinstance(agent_source_id, str) or not HEX_SHA256_RE.fullmatch(agent_source_id):
         raise ValueError(f"Invalid agent_source_id: {agent_source_id!r}")
 
-    source_repo = candidate.get("source_repository")
+    source_repo = candidate.get("source_repository", candidate.get("repository", candidate.get("normalized_repo_url")))
     if source_repo is not None and not _is_valid_github_repo_url(source_repo):
         raise ValueError(f"Invalid source_repository URL: {source_repo!r}")
 
-    agent_id = candidate.get("agent_id")
+    agent_id = candidate.get("package_slug")
     version = candidate.get("version")
     namespace = candidate.get("publisher_namespace")
     kind = candidate.get("kind")
@@ -651,7 +703,8 @@ def apply_signed_entry(
     if asset_name != expected_asset:
         raise ValueError(f"asset_name mismatch: expected {expected_asset!r}, got {asset_name!r}")
 
-    expected_tags = release_tags(repository, agent_id, version, signed_sha256)
+    identity = check_identity(candidate, source_repo)
+    expected_tags = release_tags(repository, agent_id, version, signed_sha256, identity["agent_uid"])
     if not isinstance(release_tag, str) or release_tag not in expected_tags:
         raise ValueError(f"Invalid release_tag {release_tag!r} for {repository} (expected {' or '.join(expected_tags)})")
 
@@ -663,20 +716,14 @@ def apply_signed_entry(
     if not isinstance(certified, list) or not all(isinstance(n, str) for n in certified):
         raise ValueError("trust/policy.json must contain a certified namespace list")
 
-    policy_updated = False
-    if namespace not in certified:
-        certified.append(namespace)
-        policy["certified"] = certified
-        trust_policy_path.write_text(json.dumps(policy, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        policy_updated = True
-
     catalog = _read_json(catalog_path)
     agents = catalog.get("agents")
     if not isinstance(agents, list):
         raise ValueError("catalog.json must contain an agents list")
 
     signed_entry: dict[str, object] = {
-        "agent_id": agent_id,
+        **identity,
+        "package_slug": agent_id,
         "display_name": display_name,
         "kind": kind,
         "version": version,
@@ -733,18 +780,24 @@ def apply_signed_entry(
 
     action = "added"
     for idx, existing in enumerate(agents):
-        if isinstance(existing, dict) and existing.get("agent_id") == agent_id:
+        if isinstance(existing, dict) and existing.get("agent_uid") == identity["agent_uid"]:
             agents[idx] = signed_entry
             action = "updated"
             break
     else:
         agents.append(signed_entry)
 
+    policy_updated = namespace not in certified
+    if policy_updated:
+        certified.append(namespace)
+        trust_policy_path.write_text(json.dumps(policy, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
     catalog["agents"] = agents
     catalog_path.write_text(json.dumps(catalog, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
     summary_result = {
-        "agent_id": agent_id,
+        "agent_uid": identity["agent_uid"],
+        "package_slug": agent_id,
         "version": version,
         "publisher_namespace": namespace,
         "action": action,
@@ -863,7 +916,7 @@ def _cmd_apply_signed_entry(args: argparse.Namespace) -> int:
 
 
 def _cmd_validate_manual_inputs(args: argparse.Namespace) -> int:
-    validated = validate_manual_inputs(args.asset_url, args.expected_sha256, args.release_tag)
+    validated = validate_manual_inputs(args.asset_url, args.expected_sha256, args.release_tag, args.source_repository)
     print(json.dumps(validated, indent=2, ensure_ascii=False))
     return 0
 
@@ -914,6 +967,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_manual.add_argument("--asset-url", required=True)
     p_manual.add_argument("--expected-sha256", required=True)
     p_manual.add_argument("--release-tag", default="")
+    p_manual.add_argument("--source-repository", default="")
     p_manual.set_defaults(func=_cmd_validate_manual_inputs)
 
     return parser

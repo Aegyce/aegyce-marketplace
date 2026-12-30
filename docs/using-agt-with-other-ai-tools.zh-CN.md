@@ -8,15 +8,17 @@
 
 使用独立的[`agt`](https://github.com/Aegyce/agt)命令行工具，可直接检索、安装、列举与移除官方认证`.agt`智能体，无需手动下载解压：
 
+先用`agt search`核对源码仓库与UID。不同仓库可以发布同名包。下面以Aesy为例，最后一行仅用于移除独立安装的副本。
+
 ```bash
 agt search
-agt install aesy
+agt install e217771542f685d3
 agt list
-agt remove aesy
+agt remove e217771542f685d3 --target local
 ```
 
-- **独立Linux/macOS**：`agt install <agent_id>`会按官方目录校验SHA-256摘要，并对照内置官方根证书与吊销列表验证数字签名，通过后安装至本机目录供其他AI工具直接复用。
-- **Aegyce OS**：`agt install <agent_id>`自动联动`aegyce agent install`，复用系统信任根与必要时的本机管理员确认机制。
+- **独立Linux/macOS**：`agt install <agent_uid>`会按官方目录校验SHA-256摘要，并对照内置官方根证书与吊销列表验证数字签名，通过后安装至本机目录供其他AI工具直接复用。
+- **Aegyce OS**：`agt install <agent_uid>`自动联动`aegyce agent install`，复用系统信任根与必要时的本机管理员确认机制。
 
 ## 2. 离线校验与手动解包
 

@@ -8,28 +8,30 @@
 
 The machine-readable catalog is maintained in [`catalog.json`](catalog.json) (`schema_version = "aegyce-marketplace/1"`), backed by the public publisher trust roots under [`trust/`](trust/) (`publishers.pem`, `revocations.pem`, `policy.json`).
 
-| Agent ID | Display Name | Kind | Version | Python | Distribution | Summary |
-| --- | --- | --- | --- | --- | --- | --- |
-| `aesy` | Aesy | `general` | `1.0` | `3.12` | [GitHub Release `v1.0`](https://github.com/Aegyce/agent-aesy/releases/tag/v1.0) (`aesy-1.0.agt`) | Built-in general-purpose agent for local single-host workflows, handling general analysis, Gongwen drafting, read-only system inspection, web research, workspace coding, and Python execution. |
-| `aeco` | Aeco | `collaboration` | `1.0` | `3.12` | [GitHub Release `v1.0`](https://github.com/Aegyce/agent-aeco/releases/tag/v1.0) (`aeco-1.0.agt`) | Built-in general-purpose agent on the local host for cross-system workflows, handling cross-host peer collaboration and task delegation. |
-| `app-compat` | AppCompat | `domain` | `1.0` | `3.12` | [GitHub Release `cert-app-compat-v1.0-cca4e45a3868`](https://github.com/Aegyce/aegyce-marketplace/releases/tag/cert-app-compat-v1.0-cca4e45a3868) (`app-compat-1.0.agt`) | Diagnose missing libraries, interpreters, and runtime dependencies, and adapt applications to run cleanly on the current Aegyce OS system. |
-| `codecraft` | CodeCraft | `domain` | `1.0` | `3.12` | [GitHub Release `v1.0`](https://github.com/Aegyce/agent-codecraft/releases/tag/v1.0) (`codecraft-1.0.agt`) | Develop, test, and review software inside the assigned workspace, from repository mapping to targeted edits and verification. |
-| `doccraft` | DocCraft | `domain` | `1.0` | `3.12` | [GitHub Release `v1.0`](https://github.com/Aegyce/agent-doccraft/releases/tag/v1.0) (`doccraft-1.0.agt`) | Draft, structure, and verify technical documents, GB/T 9704—2012 official documents, and delivery reports in the workspace. |
-| `sysops` | SysOps | `domain` | `1.0` | `3.12` | [GitHub Release `v1.0`](https://github.com/Aegyce/agent-sysops/releases/tag/v1.0) (`sysops-1.0.agt`) | Analyze system health telemetry, forecast capacity trends, diagnose faults, and apply bounded, checkpointed remediation. |
+| Package slug | Repository UID | Display Name | Kind | Version | Python | Distribution | Summary |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `aesy` | `e217771542f685d3` | Aesy | `general` | `1.0` | `3.12` | [GitHub Release `v1.0`](https://github.com/Aegyce/agent-aesy/releases/tag/v1.0) (`aesy-1.0.agt`) | Built-in general-purpose agent for local single-host workflows, handling general analysis, Gongwen drafting, read-only system inspection, web research, workspace coding, and Python execution. |
+| `aeco` | `ba40d857ed03fd47` | Aeco | `collaboration` | `1.0` | `3.12` | [GitHub Release `v1.0`](https://github.com/Aegyce/agent-aeco/releases/tag/v1.0) (`aeco-1.0.agt`) | Built-in general-purpose agent on the local host for cross-system workflows, handling cross-host peer collaboration and task delegation. |
+| `app-compat` | `8dc971602a8a81da` | AppCompat | `domain` | `1.0` | `3.12` | [GitHub Release `cert-app-compat-v1.0-cca4e45a3868`](https://github.com/Aegyce/aegyce-marketplace/releases/tag/cert-app-compat-v1.0-cca4e45a3868) (`app-compat-1.0.agt`) | Diagnose missing libraries, interpreters, and runtime dependencies, and adapt applications to run cleanly on the current Aegyce OS system. |
+| `codecraft` | `7c3067675264786c` | CodeCraft | `domain` | `1.0` | `3.12` | [GitHub Release `v1.0`](https://github.com/Aegyce/agent-codecraft/releases/tag/v1.0) (`codecraft-1.0.agt`) | Develop, test, and review software inside the assigned workspace, from repository mapping to targeted edits and verification. |
+| `doccraft` | `7f0e2af337b16b5d` | DocCraft | `domain` | `1.0` | `3.12` | [GitHub Release `v1.0`](https://github.com/Aegyce/agent-doccraft/releases/tag/v1.0) (`doccraft-1.0.agt`) | Draft, structure, and verify technical documents, GB/T 9704—2012 official documents, and delivery reports in the workspace. |
+| `sysops` | `3ae8fd38695dca8f` | SysOps | `domain` | `1.0` | `3.12` | [GitHub Release `v1.0`](https://github.com/Aegyce/agent-sysops/releases/tag/v1.0) (`sysops-1.0.agt`) | Analyze system health telemetry, forecast capacity trends, diagnose faults, and apply bounded, checkpointed remediation. |
 
 ## Install & Verify
 
 Install certified agents directly with the standalone [`agt`](https://github.com/Aegyce/agt) CLI:
 
+Check the source repository and UID with `agt search`. Different repositories can publish packages with the same name. This example uses Aesy. The last command removes only a standalone installation.
+
 ```bash
 agt search
-agt install aesy
+agt install e217771542f685d3
 agt list
-agt remove aesy
+agt remove e217771542f685d3 --target local
 ```
 
-- **On Aegyce OS**: `agt install <agent_id>` links automatically to `aegyce agent install` (reusing system trust roots, CRL checks, and local administrator confirmation when needed), and you can also manage installed agents in `/agents`.
-- **On standalone Linux / macOS**: `agt install <agent_id>` fetches the signed release listed in `catalog.json`, verifies the SHA-256 digest and publisher signature chain against the built-in official root CA and CRL, and installs the verified package into your local directory.
+- **On Aegyce OS**: `agt install <agent_uid>` links automatically to `aegyce agent install` (reusing system trust roots, CRL checks, and local administrator confirmation when needed), and you can also manage installed agents in `/agents`.
+- **On standalone Linux / macOS**: `agt install <agent_uid>` fetches the signed release listed in `catalog.json`, verifies the SHA-256 digest and publisher signature chain against the built-in official root CA and CRL, and installs the verified package into your local directory.
 
 ### Offline Verification & Manual Unpack
 

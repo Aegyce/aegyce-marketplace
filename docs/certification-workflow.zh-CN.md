@@ -45,14 +45,14 @@ sha256sum my-agent-1.0.agt > my-agent-1.0.agt.sha256
 
 1. 受保护的官方签名环境在Aegyce官方CA体系下对核验通过的`.agt`归档签发数字签名（顶级根CA签名密钥始终严格离线保管）。
 2. 签名后的发布信息锁入[`catalog.json`](../catalog.json)，并与[`trust/`](../trust/)公开信任文件同步上线至[`https://marketplace.aegyce.com/catalog.json`](https://marketplace.aegyce.com/catalog.json)。
-3. 用户即可通过`agt install <agent_id>`或在Aegyce OS终端使用`/agents`自动离线验签安装。
+3. 用户即可通过`agt install <agent_uid>`或在Aegyce OS终端使用`/agents`自动离线验签安装。
 
 同一版本若重新打包，请按[`catalog.json`](../catalog.json)中记录的精确`release_tag`下载（可能带有签名归档SHA-256前12位十六进制后缀），并在安装前核对完整摘要与签名。
 
 ## 版本更新与下架管理
 
 - **同开发者同仓库更新**：同一开发者从**同一源码仓库**提交新版本并审核通过后，系统自动复用原有智能体记录（此前已下架的智能体也可借此恢复上架）。
-- **更换源码仓库**：若迁移至新的源码仓库，不能复用原有记录，须修改包内`agent_id`作为新智能体重新打包提交。
+- **更换源码仓库**会生成新的`agent_uid`。包内`agent_id`可以保持不变，它对应目录中的`package_slug`。两个仓库可以发布同名包。
 - **随时申请下架**：开发者可随时在[**开发者中心（`https://console.aegyce.com/submit`）**](https://console.aegyce.com/submit)「我发布的智能体」列表中发起下架申请；管理员确认后，智能体将从公开市场与`catalog.json`隐藏，同时保留历史记录。
 
 ## 离线验签与公开信任根

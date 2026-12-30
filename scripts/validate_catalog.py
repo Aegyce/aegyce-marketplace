@@ -17,7 +17,9 @@ from certification_helper import (
     LARGE_ARCHIVE_WARN_BYTES,
     MARKETPLACE_REPO_URL,
     UNSAFE_HTML_RE,
+    _is_valid_github_repo_url,
     archive_identity,
+    check_identity,
     release_tags,
 )
 
@@ -26,7 +28,6 @@ AGENT_ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 TWO_PART_VERSION_RE = re.compile(r"^\d+\.\d+$")
 PYTHON_MINOR_RE = re.compile(r"^3\.\d+$")
 HEX_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
-GITHUB_REPO_RE = re.compile(r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
 VALID_KINDS = {"general", "collaboration", "domain"}
 VALID_DISTRIBUTIONS = {"github-release", "os-builtin"}
@@ -41,14 +42,6 @@ BINARY_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".ico", ".agt", ".pyc"}
 
 def read_json(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
-
-
-def _is_valid_github_repo_url(value: object) -> bool:
-    return (
-        isinstance(value, str)
-        and bool(GITHUB_REPO_RE.fullmatch(value))
-        and all(segment not in (".", "..") for segment in value.split("/"))
-    )
 
 
 def shebang_interpreter(line: bytes) -> str | None:
@@ -171,12 +164,9 @@ def validate_catalog(root: Path, *, allow_pending_namespace: bool = False) -> di
     for entry in agents:
         if not isinstance(entry, dict):
             raise ValueError("Each agent entry must be a JSON object")
-        agent_id = entry.get("agent_id")
-        if not isinstance(agent_id, str) or not AGENT_ID_RE.fullmatch(agent_id):
-            raise ValueError(f"Invalid agent_id: {agent_id!r}")
-        if agent_id in seen_ids:
-            raise ValueError(f"Duplicate agent_id: {agent_id!r}")
-        seen_ids.add(agent_id)
+        agent_id = entry.get("package_slug")
+        if "agent_id" in entry or not isinstance(agent_id, str) or not AGENT_ID_RE.fullmatch(agent_id):
+            raise ValueError(f"Invalid package_slug: {agent_id!r}")
 
         if not isinstance(entry.get("display_name"), str) or not entry["display_name"].strip():
             raise ValueError(f"{agent_id}: missing display_name")
@@ -220,6 +210,11 @@ def validate_catalog(root: Path, *, allow_pending_namespace: bool = False) -> di
         source_repo = entry.get("source_repository")
         if source_repo is not None and not _is_valid_github_repo_url(source_repo):
             raise ValueError(f"{agent_id}: invalid GitHub source_repository URL {source_repo!r}")
+        identity = check_identity(entry, entry.get("source_repository", entry.get("repository")))
+        uid = identity["agent_uid"]
+        if uid in seen_ids:
+            raise ValueError(f"Duplicate agent_uid: {uid!r}")
+        seen_ids.add(uid)
         if distribution == "github-release":
             repo = entry.get("repository")
             if not _is_valid_github_repo_url(repo):
@@ -228,7 +223,7 @@ def validate_catalog(root: Path, *, allow_pending_namespace: bool = False) -> di
             sha256 = entry.get("sha256")
             if not isinstance(sha256, str) or not HEX_SHA256_RE.fullmatch(sha256):
                 raise ValueError(f"{agent_id}: sha256 must be a 64-character lowercase hex digest")
-            expected_tags = release_tags(repo, agent_id, version, sha256)
+            expected_tags = release_tags(repo, agent_id, version, sha256, uid)
             if not isinstance(tag, str) or tag not in expected_tags:
                 expected_desc = " or ".join(expected_tags)
                 raise ValueError(f"{agent_id}: release_tag must match {expected_desc}, got {tag!r}")
@@ -236,7 +231,7 @@ def validate_catalog(root: Path, *, allow_pending_namespace: bool = False) -> di
             if not isinstance(asset, str) or not asset.endswith(".agt") or "/" in asset or "\\" in asset:
                 raise ValueError(f"{agent_id}: invalid .agt asset_name {asset!r}")
             source_id = entry.get("agent_source_id")
-            if source_id is not None and (not isinstance(source_id, str) or not HEX_SHA256_RE.fullmatch(source_id)):
+            if (source_id is not None or not allow_pending_namespace) and (not isinstance(source_id, str) or not HEX_SHA256_RE.fullmatch(source_id)):
                 raise ValueError(f"{agent_id}: agent_source_id must be a 64-character lowercase hex digest")
 
         size_bytes = None
@@ -273,23 +268,23 @@ def validate_catalog(root: Path, *, allow_pending_namespace: bool = False) -> di
 def validate_release(entry: dict, path: Path) -> None:
     with path.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != entry["sha256"]:
-            raise ValueError(f"{entry['agent_id']}: archive SHA-256 mismatch")
+            raise ValueError(f"{entry['package_slug']}: archive SHA-256 mismatch")
     actual_size = path.stat().st_size
     if "size_bytes" in entry and entry["size_bytes"] != actual_size:
         raise ValueError(
-            f"{entry['agent_id']}: archive size_bytes mismatch "
+            f"{entry['package_slug']}: archive size_bytes mismatch "
             f"(catalog={entry['size_bytes']}, actual={actual_size})"
         )
     if actual_size > LARGE_ARCHIVE_WARN_BYTES and not entry.get("large_package_reason"):
         raise ValueError(
-            f"{entry['agent_id']}: archive exceeds 0.5 GiB ({actual_size} bytes) "
+            f"{entry['package_slug']}: archive exceeds 0.5 GiB ({actual_size} bytes) "
             "and requires a non-empty large_package_reason"
         )
-    namespace, source_id = archive_identity(path)
-    mismatches = [key for key, value in (("publisher_namespace", namespace), ("agent_source_id", source_id))
+    namespace, source_id, slug = archive_identity(path)
+    mismatches = [key for key, value in (("publisher_namespace", namespace), ("agent_source_id", source_id), ("package_slug", slug))
                   if entry.get(key) != value]
     if mismatches:
-        raise ValueError(f"{entry['agent_id']}: archive does not match catalog {', '.join(mismatches)}")
+        raise ValueError(f"{entry['package_slug']}: archive does not match catalog {', '.join(mismatches)}")
 
 
 def check_releases(catalog: dict) -> None:
@@ -334,13 +329,15 @@ def main(argv: list[str] | None = None) -> int:
     releases = parser.add_mutually_exclusive_group()
     releases.add_argument("--check-releases", action="store_true", help="Verify published GitHub release archives.")
     releases.add_argument("--signed-archive", type=Path, help="Verify a signed asset before publishing it.")
+    parser.add_argument("--agent-uid", help="Source repository UID for a signed asset with a shared file name.")
     args = parser.parse_args(argv)
     root = Path(__file__).resolve().parents[1]
     catalog = validate_catalog(root, allow_pending_namespace=args.allow_pending_namespace)
     if args.check_releases:
         check_releases(catalog)
     if args.signed_archive:
-        matches = [a for a in catalog["agents"] if a.get("asset_name") == args.signed_archive.name]
+        matches = [a for a in catalog["agents"] if a.get("asset_name") == args.signed_archive.name
+                   and (args.agent_uid is None or a["agent_uid"] == args.agent_uid)]
         if len(matches) != 1:
             raise ValueError(f"Expected one catalog entry for {args.signed_archive.name}")
         validate_release(matches[0], args.signed_archive)

@@ -27,14 +27,15 @@ SAMPLE_RUN_URL = "https://github.com/Aegyce/aegyce-marketplace/actions/runs/1234
 
 def proposed_aesy_update(catalog: dict) -> dict:
     proposed = copy.deepcopy(catalog)
-    entry = next(a for a in proposed["agents"] if a["agent_id"] == "aesy")
+    entry = next(a for a in proposed["agents"] if a["package_slug"] == "aesy")
     entry.update(version="1.1", release_tag="v1.1", asset_name="aesy-1.1.agt", sha256=SAMPLE_SHA)
     return proposed
 
 
 def make_new_entry(**overrides) -> dict:
     entry = {
-        "agent_id": "acme-lint",
+        **ch.repository_identity("https://github.com/acme/agent-lint"),
+        "package_slug": "acme-lint",
         "display_name": "Acme Lint",
         "kind": "domain",
         "version": "1.0",
@@ -52,6 +53,9 @@ def make_new_entry(**overrides) -> dict:
             "zh-CN": "面向工作区代码的静态规范与格式检查智能体。",
         },
     }
+    if reponame := overrides.get("source_repository", overrides.get("repository")):
+        if ch._is_valid_github_repo_url(reponame):
+            entry.update(ch.repository_identity(reponame))
     entry.update(overrides)
     return entry
 
@@ -87,7 +91,7 @@ def write_synthetic_agt(path: Path, source_id: str = SAMPLE_SOURCE_ID, *, includ
     with zipfile.ZipFile(path, "w") as zf:
         if include_manifest:
             zf.writestr("META-INF/manifest.json", json.dumps({"source": {"namespace": "acme"}, "agent_source_id": source_id}))
-        zf.writestr("agent.toml", 'id = "acme-lint"\n')
+        zf.writestr("agent.toml", 'agent_id = "acme-lint"\n')
     return path
 
 
@@ -110,7 +114,7 @@ class ExtractPrCandidateTests(unittest.TestCase):
         pr_catalog["agents"].append(make_new_entry())
         cand = ch.extract_pr_candidate(self.base_catalog, pr_catalog, ["catalog.json"])
         self.assertEqual(cand["change_type"], "added")
-        self.assertEqual(cand["agent_id"], "acme-lint")
+        self.assertEqual(cand["package_slug"], "acme-lint")
         self.assertEqual(cand["publisher_namespace"], "acme")
         self.assertEqual(cand["asset_url"], "https://github.com/acme/agent-lint/releases/download/v1.0/acme-lint-1.0.agt")
         self.assertEqual(cand["expected_sha256"], SAMPLE_SHA)
@@ -120,7 +124,7 @@ class ExtractPrCandidateTests(unittest.TestCase):
         pr_catalog = proposed_aesy_update(self.base_catalog)
         cand = ch.extract_pr_candidate(self.base_catalog, pr_catalog, ["catalog.json"])
         self.assertEqual(cand["change_type"], "updated")
-        self.assertEqual(cand["agent_id"], "aesy")
+        self.assertEqual(cand["package_slug"], "aesy")
         self.assertEqual(cand["previous_version"], "1.0")
         self.assertEqual(cand["previous_publisher_namespace"], "aegyce")
         self.assertEqual(cand["suggested_release_tag"], "cert-aesy-v1.1")
@@ -162,8 +166,8 @@ class ExtractPrCandidateTests(unittest.TestCase):
             ch.extract_pr_candidate(self.base_catalog, copy.deepcopy(self.base_catalog), ["catalog.json"])
 
         pr_two = copy.deepcopy(self.base_catalog)
-        pr_two["agents"].append(make_new_entry(agent_id="one-agent", asset_name="one-agent-1.0.agt"))
-        pr_two["agents"].append(make_new_entry(agent_id="two-agent", asset_name="two-agent-1.0.agt"))
+        pr_two["agents"].append(make_new_entry(package_slug="one-agent", repository="https://github.com/acme/one-agent", asset_name="one-agent-1.0.agt"))
+        pr_two["agents"].append(make_new_entry(package_slug="two-agent", repository="https://github.com/acme/two-agent", asset_name="two-agent-1.0.agt"))
         with self.assertRaisesRegex(ValueError, "exactly 1 agent entry"):
             ch.extract_pr_candidate(self.base_catalog, pr_two, ["catalog.json"])
 
@@ -255,7 +259,7 @@ class ExtractPrCandidateTests(unittest.TestCase):
                 )
                 self.assertEqual(res.returncode, 0, res.stderr)
                 parsed = json.loads(res.stdout)
-                self.assertEqual(parsed["agent_id"], "acme-lint")
+                self.assertEqual(parsed["package_slug"], "acme-lint")
 
 
 class VerifyArchiveMatchTests(unittest.TestCase):
@@ -380,6 +384,47 @@ class RenderPrescreenCommentTests(unittest.TestCase):
 
 
 class ApplySignedEntryEndToEndTests(unittest.TestCase):
+    def test_rejected_signed_entry_leaves_catalog_and_trust_unchanged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = copy_repo(Path(tmp))
+            catalog, policy = repo / "catalog.json", repo / "trust/policy.json"
+            before = catalog.read_bytes(), policy.read_bytes()
+            base = json.loads(before[0])
+            submitted = copy.deepcopy(base)
+            submitted["agents"].append(make_new_entry())
+            candidate = ch.extract_pr_candidate(base, submitted, ["catalog.json"])
+            with self.assertRaisesRegex(ValueError, "large_package_reason"):
+                ch.apply_signed_entry(
+                    catalog, policy, candidate, repository=ch.MARKETPLACE_REPO_URL,
+                    release_tag=candidate["suggested_release_tag"], asset_name="acme-lint-1.0.agt",
+                    signed_sha256=SAMPLE_SIGNED_SHA, agent_source_id=SAMPLE_SOURCE_ID,
+                    signed_size_bytes=ch.LARGE_ARCHIVE_WARN_BYTES + 1,
+                )
+            self.assertEqual((catalog.read_bytes(), policy.read_bytes()), before)
+
+    def test_independent_repositories_can_release_the_same_slug(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = copy_repo(Path(tmp))
+            path = root / "catalog.json"
+            catalog = vc.validate_catalog(root)
+            original = next(a for a in catalog["agents"] if a["package_slug"] == "aesy")
+            entry = make_new_entry(package_slug="aesy", asset_name="aesy-1.0.agt", display_name="Aesy")
+            proposed = {**catalog, "agents": [*catalog["agents"], entry]}
+            candidate = ch.extract_pr_candidate(catalog, proposed, ["catalog.json"])
+            uid = candidate["agent_uid"]
+            self.assertNotEqual(uid, original["agent_uid"])
+            self.assertIn(uid, candidate["suggested_release_tag"])
+            result = ch.apply_signed_entry(
+                path, root / "trust/policy.json", candidate,
+                repository=ch.MARKETPLACE_REPO_URL,
+                release_tag=candidate["suggested_release_tag"], asset_name=entry["asset_name"],
+                signed_sha256=SAMPLE_SIGNED_SHA, agent_source_id=SAMPLE_SOURCE_ID,
+            )
+            self.assertEqual(result["action"], "added")
+            rows = {a["agent_uid"]: a for a in vc.validate_catalog(root)["agents"]}
+            self.assertEqual(rows[original["agent_uid"]], original)
+            self.assertEqual(rows[uid]["source_repository"], entry["repository"])
+
     def test_apply_new_agent_and_new_namespace_passes_strict_validator(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = copy_repo(Path(tmp))
@@ -403,9 +448,9 @@ class ApplySignedEntryEndToEndTests(unittest.TestCase):
 
             # Strict catalog validation MUST pass after apply-signed-entry!
             validated = vc.validate_catalog(repo)
-            ids = [a["agent_id"] for a in validated["agents"]]
+            ids = [a["package_slug"] for a in validated["agents"]]
             self.assertIn("acme-lint", ids)
-            added = [a for a in validated["agents"] if a["agent_id"] == "acme-lint"][0]
+            added = [a for a in validated["agents"] if a["package_slug"] == "acme-lint"][0]
             self.assertEqual(added["repository"], ch.MARKETPLACE_REPO_URL)
             self.assertEqual(added["source_repository"], "https://github.com/acme/agent-lint")
             self.assertEqual(result["source_repository"], "https://github.com/acme/agent-lint")
@@ -420,7 +465,7 @@ class ApplySignedEntryEndToEndTests(unittest.TestCase):
             # A subsequent v1.1 PR updating the co-signed agent while keeping source_repository also succeeds.
             pr_v11 = copy.deepcopy(validated)
             for agent in pr_v11["agents"]:
-                if agent["agent_id"] == "acme-lint":
+                if agent["package_slug"] == "acme-lint":
                     agent["version"] = "1.1"
                     agent["repository"] = "https://github.com/acme/agent-lint"
                     agent["release_tag"] = "v1.1"
@@ -443,7 +488,7 @@ class ApplySignedEntryEndToEndTests(unittest.TestCase):
             self.assertEqual(res_v11["action"], "updated")
             self.assertFalse(res_v11["policy_updated"])
             validated_v11 = vc.validate_catalog(repo)
-            updated = [a for a in validated_v11["agents"] if a["agent_id"] == "acme-lint"][0]
+            updated = [a for a in validated_v11["agents"] if a["package_slug"] == "acme-lint"][0]
             self.assertEqual(updated["repository"], ch.MARKETPLACE_REPO_URL)
             self.assertEqual(updated["source_repository"], "https://github.com/acme/agent-lint")
             self.assertEqual(updated["release_tag"], "cert-acme-lint-v1.1")
@@ -471,7 +516,7 @@ class ApplySignedEntryEndToEndTests(unittest.TestCase):
             self.assertEqual((repo / "trust/policy.json").read_text(encoding="utf-8"), policy_before)
 
             validated = vc.validate_catalog(repo)
-            updated = next(a for a in validated["agents"] if a["agent_id"] == "aesy")
+            updated = next(a for a in validated["agents"] if a["package_slug"] == "aesy")
             self.assertEqual(updated["version"], "1.1")
             self.assertEqual(updated["repository"], ch.MARKETPLACE_REPO_URL)
             self.assertEqual(updated["source_repository"], "https://github.com/Aegyce/agent-aesy")
@@ -483,14 +528,14 @@ class ApplySignedEntryEndToEndTests(unittest.TestCase):
             repo = copy_repo(Path(tmp))
             catalog, policy = repo / "catalog.json", repo / "trust/policy.json"
             entry = make_new_entry()
-            tag = f"cert-{entry['agent_id']}-v{entry['version']}-{SAMPLE_SIGNED_SHA[:12]}"
+            tag = f"cert-{entry['package_slug']}-v{entry['version']}-{SAMPLE_SIGNED_SHA[:12]}"
             kwargs = dict(repository=ch.MARKETPLACE_REPO_URL, release_tag=tag,
                           asset_name=entry["asset_name"], agent_source_id=SAMPLE_SOURCE_ID)
             with self.assertRaisesRegex(ValueError, "release_tag"):
                 ch.apply_signed_entry(catalog, policy, entry, signed_sha256=SAMPLE_SHA, **kwargs)
             ch.apply_signed_entry(catalog, policy, entry, signed_sha256=SAMPLE_SIGNED_SHA, **kwargs)
             data = vc.validate_catalog(repo)
-            row = next(a for a in data["agents"] if a["agent_id"] == entry["agent_id"])
+            row = next(a for a in data["agents"] if a["package_slug"] == entry["package_slug"])
             self.assertEqual(row["release_tag"], tag)
             row["sha256"] = SAMPLE_SHA
             catalog.write_text(json.dumps(data), encoding="utf-8")
@@ -518,10 +563,10 @@ class ApplySignedEntryEndToEndTests(unittest.TestCase):
             )
             self.assertNotIn("source_repository", result_same)
             validated = vc.validate_catalog(repo)
-            entry = [a for a in validated["agents"] if a["agent_id"] == "acme-lint"][0]
+            entry = [a for a in validated["agents"] if a["package_slug"] == "acme-lint"][0]
             self.assertNotIn("source_repository", entry)
 
-            # When candidate omits source_repository, signed entry omits it cleanly too.
+            # Mirroring a release retains the original UID even if only the normalized URL is supplied.
             no_src_cand = copy.deepcopy(candidate)
             no_src_cand.pop("source_repository", None)
             result_missing = ch.apply_signed_entry(
@@ -534,10 +579,10 @@ class ApplySignedEntryEndToEndTests(unittest.TestCase):
                 signed_sha256=SAMPLE_SIGNED_SHA,
                 agent_source_id=SAMPLE_SOURCE_ID,
             )
-            self.assertNotIn("source_repository", result_missing)
+            self.assertEqual(result_missing["agent_uid"], candidate["agent_uid"])
             validated_missing = vc.validate_catalog(repo)
-            entry_missing = [a for a in validated_missing["agents"] if a["agent_id"] == "acme-lint"][0]
-            self.assertNotIn("source_repository", entry_missing)
+            entry_missing = [a for a in validated_missing["agents"] if a["package_slug"] == "acme-lint"][0]
+            self.assertEqual(entry_missing["source_repository"], candidate["normalized_repo_url"])
 
             # Invalid source_repository in candidate is rejected.
             bad_cand = copy.deepcopy(candidate)
@@ -620,13 +665,19 @@ class ApplySignedEntryEndToEndTests(unittest.TestCase):
             self.assertEqual(result["size_bytes"], large_size + 512)
             self.assertEqual(result["large_package_reason"], reason)
             validated = vc.validate_catalog(repo)
-            entry = next(a for a in validated["agents"] if a["agent_id"] == "acme-lint")
+            entry = next(a for a in validated["agents"] if a["package_slug"] == "acme-lint")
             self.assertEqual(entry["size_bytes"], large_size + 512)
             self.assertEqual(entry["large_package_reason"], reason)
 
     def test_validate_manual_inputs(self):
         ok = ch.validate_manual_inputs("https://github.com/acme/repo/releases/download/v1.0/a-1.0.agt", SAMPLE_SHA, "cert-a-v1.0")
         self.assertEqual(ok["release_tag"], "cert-a-v1.0")
+        mirror = ch.validate_manual_inputs("https://example.org/a.agt", SAMPLE_SHA,
+                                           source_repository="https://github.com/Acme/Repo")
+        self.assertEqual(ok["agent_uid"], mirror["agent_uid"])
+        self.assertEqual(mirror["source_repository"], "https://github.com/Acme/Repo")
+        with self.assertRaisesRegex(ValueError, "source_repository"):
+            ch.validate_manual_inputs("https://example.org/a.agt", SAMPLE_SHA)
         for bad_url in (
             "http://github.com/acme/a.agt",
             "https://user:pass@github.com/acme/a.agt",

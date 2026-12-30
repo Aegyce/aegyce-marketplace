@@ -45,14 +45,14 @@ Maintainers review the precheck report, declared `[permissions]`, scripts, hooks
 
 1. The protected official signing environment signs the verified `.agt` archive under the Aegyce official CA hierarchy (the top-level Root CA signing key remains strictly offline).
 2. The signed release is locked into [`catalog.json`](../catalog.json) and synced live to [`https://marketplace.aegyce.com/catalog.json`](https://marketplace.aegyce.com/catalog.json) alongside the public trust files under [`trust/`](../trust/).
-3. Users can immediately install the agent with `agt install <agent_id>` or `/agents` in Aegyce OS, with automatic offline signature verification.
+3. Users can immediately install the agent with `agt install <agent_uid>` or `/agents` in Aegyce OS, with automatic offline signature verification.
 
 For a rebuild of the same version, always follow the exact `release_tag` recorded in [`catalog.json`](../catalog.json) (which may include a `-<12-hex>` suffix derived from the signed archive SHA-256) and verify the full digest and signature before installing.
 
 ## Updates & Delisting
 
 - **Same-developer, same-repository updates**: Submitting a new release from the **same developer account and same source repository** automatically reuses the existing agent listing upon approval (and can restore a previously delisted agent).
-- **Changed repository**: Moving to a different repository cannot reuse the existing listing—change `agent_id` in your `.agt` package and submit it as a new agent.
+- **Changing the source repository** creates a new `agent_uid`. The package can keep its internal `agent_id`, which is the catalog’s `package_slug`. Different repositories can publish packages with the same name.
 - **Request delisting anytime**: Developers can open *My Published Agents* in [**Developer Center (`https://console.aegyce.com/submit`)**](https://console.aegyce.com/submit) to submit a delist request at any time. Once approved by an administrator, the agent is hidden from the public marketplace and `catalog.json` while preserving its historical record.
 
 ## Offline Verification & Public Trust Roots
